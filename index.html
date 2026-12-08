@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.57.0">
+                          <meta name="app-version" content="3.58.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -1683,11 +1683,12 @@ body.pf-ho-lock{overflow:hidden;}
         <label id="med-other-label" class="block font-body text-sm text-secondary mb-1">Medication Name</label>
         <input type="text" id="med-other" placeholder="Enter medication name">
        </div>
-       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
-        <div>
-         <label id="med-dosage-label" class="block font-body text-sm text-secondary mb-1">Dosage</label>
-         <input type="text" id="med-dosage" placeholder="e.g., 10mg">
-        </div>
+       <div>
+        <label id="med-dosage-label" for="med-dosage" class="block font-body text-sm text-secondary mb-1">Dosage</label>
+        <input type="text" id="med-dosage" maxlength="120" placeholder="e.g., 2 tablets (40 mg)" aria-describedby="med-dosage-hint">
+        <p id="med-dosage-hint" class="font-body text-xs text-secondary mt-1">Say how many to give, like 2 tablets (40 mg), so a sitter knows exactly what to give.</p>
+       </div>
+       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
         <div>
          <label class="block font-body text-sm text-secondary mb-1">Frequency</label>
          <select id="med-frequency">
@@ -3221,7 +3222,10 @@ body.pf-ho-lock{overflow:hidden;}
     document.getElementById('med-other-label').textContent = noun + ' Name';
     document.getElementById('med-other').placeholder = 'Enter ' + noun.toLowerCase() + ' name';
     document.getElementById('med-dosage-label').textContent = supp ? 'Amount / Serving' : 'Dosage';
-    document.getElementById('med-dosage').placeholder = supp ? 'e.g., 1 chew, 500mg' : 'e.g., 10mg';
+    document.getElementById('med-dosage').placeholder = supp ? 'e.g., 1 chew or 2 capsules (500 mg)' : 'e.g., 2 tablets (40 mg)';
+    document.getElementById('med-dosage-hint').textContent = supp
+      ? 'Say how many to give, like 2 capsules (500 mg), so a sitter knows exactly what to give.'
+      : 'Say how many to give, like 2 tablets (40 mg), so a sitter knows exactly what to give.';
     document.getElementById('med-refill-label').textContent = supp ? 'Reorder Date' : 'Refill Date';
     document.getElementById('med-vet-field').style.display = supp ? 'none' : '';
     document.getElementById('med-refill-row').style.gridTemplateColumns = supp ? '1fr' : '1fr 1fr';
@@ -14044,6 +14048,8 @@ try {
           user_id: uid, source_id: m.__id,
           label: m.name || (isSupp(m) ? 'Supplement' : 'Medication'),
           subject_name: m.petName || null,
+          // v3.58.0: how much to give, for the sitter's dose page and reminders.
+          dose_amount: (m.dosage || '').trim().slice(0, 120) || null,
           // Rolling: each dose is due N hours after the last one was given.
           interval_min: every ? every * 60 : intervalMin(times),
           anchor: every ? 'from_last_dose' : 'fixed', fixed_times: times,

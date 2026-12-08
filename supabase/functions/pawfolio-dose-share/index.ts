@@ -95,7 +95,7 @@ function missedText(s: any): string | null {
 async function buildState(group: { id: string; owner_user: string; owner_label: string | null }, memberId: string | null = null) {
   const { data: schedules } = await supabase
     .from("pawfolio_dose_schedules")
-    .select("id, label, subject_name, fixed_times, timezone, enabled, anchor, interval_min, missed_rule, missed_note")
+    .select("id, label, subject_name, dose_amount, fixed_times, timezone, enabled, anchor, interval_min, missed_rule, missed_note")
     .eq("user_id", group.owner_user)
     .eq("shared", true)
     .eq("enabled", true)
@@ -127,6 +127,8 @@ async function buildState(group: { id: string; owner_user: string; owner_label: 
         schedule_id: s.id,
         label: s.label,
         pet: s.subject_name,
+        // v3.58.0: how much to give, from the medication's Dosage.
+        amount: (s.dose_amount || "").trim() || null,
         times: s.anchor === "from_last_dose" ? null : s.fixed_times,
         every_hours: s.anchor === "from_last_dose" ? Math.round(s.interval_min / 60) : null,
         missed: missedText(s),
