@@ -31,6 +31,7 @@
     .card{ background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-top:16px; box-shadow:0 1px 2px rgba(16,24,40,0.04); }
     .med h2{ margin:0; font-size:19px; font-weight:800; overflow-wrap:anywhere; }
     .pet{ font-size:15px; color:var(--muted); margin-top:2px; }
+    .amount{ margin-top:6px; font-size:16px; font-weight:700; color:var(--ink); overflow-wrap:anywhere; }
     .last{ margin-top:12px; padding-top:10px; border-top:1px solid var(--line); font-size:14px; color:var(--muted); }
     .due{ margin-top:12px; font-size:16px; font-weight:800; }
     .due.late{ color:var(--late); }
@@ -180,6 +181,8 @@
       return t > Date.now() ? t : 0;
     }
     // "Daisy · Every 6 hours" or "Daisy · 8:00 AM, 8:00 PM"
+    // v3.58.0: how much to give, from the owner's Dosage.
+    function amountLine(m){ return m.amount ? '<div class="amount">Give: ' + esc(m.amount) + '</div>' : ''; }
     function subline(m){
       var sched = m.every_hours ? 'Every ' + m.every_hours + ' hour' + (m.every_hours === 1 ? '' : 's')
                 : m.times && m.times.length ? m.times.map(fmtTime).join(', ') : '';
@@ -275,7 +278,7 @@
         var u = (m.history || []).filter(function(e){ return e.can_undo && e.logged_at && Date.now() - new Date(e.logged_at).getTime() < UNDO_MS; })[0];
         html += '<div class="card med">' +
                 (u ? '<div class="undo"><span>' + (u.status === 'taken' ? 'Given ' + esc(clock(new Date(u.taken_at))) : 'Skipped') + '</span><button type="button" data-undo="' + u.id + '">Undo</button></div>' : '') +
-                '<h2>' + esc(m.label) + '</h2>' + subline(m);
+                '<h2>' + esc(m.label) + '</h2>' + subline(m) + amountLine(m);
         if(m.pending){
           var due = new Date(m.pending.due_at), hold = heldUntil(m);
           // Just after a dose, the next one waits behind a link, not a button.
@@ -535,7 +538,7 @@
       // A reminder for Max opens Max's tab behind the sheet.
       if(f && (f.med.pet || 'Other') !== activePet){ activePet = f.med.pet || 'Other'; ls(KEY_TAB, activePet); render(); }
       if(!f){ sheet('<h2>Dose not found</h2><p class="muted">It may have been changed.</p><button type="button" class="secondary" data-close>Close</button>'); return; }
-      var head = '<h2>' + esc(f.med.label) + '</h2>' + (f.med.pet ? '<div class="pet">for ' + esc(f.med.pet) + '</div>' : '');
+      var head = '<h2>' + esc(f.med.label) + '</h2>' + (f.med.pet ? '<div class="pet">for ' + esc(f.med.pet) + '</div>' : '') + amountLine(f.med);
       var ev = f.ev;
       if(ev.status && ev.status !== 'pending'){
         var what = ev.status === 'taken' ? 'Already given' + (ev.actor_label ? ' by ' + esc(ev.actor_label) : '') + ' ' + esc(when(new Date(ev.taken_at))) + '.'
