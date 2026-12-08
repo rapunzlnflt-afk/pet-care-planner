@@ -78,6 +78,7 @@ interface DueDoseRow {
     label: string;
     subject_name: string | null;
     dose_amount?: string | null;
+    dose_how?: string | null;
     timezone: string | null;
     shared: boolean;
   };
@@ -106,7 +107,8 @@ const DOSE_EARLY_MS = 30 * 60 * 1000;
 // v3.44.0: iPhones can drop some of several pushes that arrive in the same
 // second, so doses that come due together go out as ONE push.
 // v3.58.0: amount ("2 tablets (40 mg)") is in sitter pushes only.
-interface DoseItem { id: string; label: string; pet: string; when: string; amount?: string }
+// v3.61.0: how ("With food") follows the amount, also sitter pushes only.
+interface DoseItem { id: string; label: string; pet: string; when: string; amount?: string; how?: string }
 
 /** One combined "N doses due" push for doses that came due together. */
 export function combinedDoseText(items: DoseItem[]): { title: string; body: string } {
@@ -115,14 +117,16 @@ export function combinedDoseText(items: DoseItem[]): { title: string; body: stri
   for (const it of items) {
     const pet = it.pet.trim();
     if (!byPet.has(pet)) { byPet.set(pet, []); pets.push(pet); }
-    const amt = (it.amount || "").trim();
-    byPet.get(pet)!.push((it.label.trim() || "medication") + (amt ? ` ${amt}` : ""));
+    const amt = (it.amount || "").trim(), how = (it.how || "").trim();
+    byPet.get(pet)!.push((it.label.trim() || "medication") + (amt ? ` ${amt}` : "") + (how ? ` · ${how}` : ""));
   }
-  const parts = pets.map((p) => (p ? `${p}: ` : "") + byPet.get(p)!.join(", "));
+  // "With food, Keep refrigerated" has its own commas, so meds are split with ";" then.
+  const sep = items.some((it) => (it.how || "").trim()) ? "; " : ", ";
+  const parts = pets.map((p) => (p ? `${p}: ` : "") + byPet.get(p)!.join(sep));
   const whens = [...new Set(items.map((it) => it.when.trim()).filter(Boolean))];
   let body: string;
   if (pets.length === 1) {
-    body = (pets[0] ? `${pets[0]} — ` : "") + byPet.get(pets[0])!.join(", ");
+    body = (pets[0] ? `${pets[0]} — ` : "") + byPet.get(pets[0])!.join(sep);
   } else {
     body = parts.join(" · ");
   }
@@ -137,7 +141,7 @@ async function materializeDoseReminders(now: Date): Promise<{ created: number; s
 
   const { data: dueDoses, error: dueErr } = await supabase
     .from("pawfolio_dose_events")
-    .select("id, due_at, pawfolio_dose_schedules!inner(user_id, source_id, label, subject_name, dose_amount, timezone, shared)")
+    .select("id, due_at, pawfolio_dose_schedules!inner(user_id, source_id, label, subject_name, dose_amount, dose_how, timezone, shared)")
     .eq("status", "pending")
     .is("notified_at", null)
     .lte("due_at", new Date(now.getTime() + DOSE_EARLY_MS).toISOString())
@@ -172,7 +176,7 @@ async function materializeDoseReminders(now: Date): Promise<{ created: number; s
     if (!schedule.shared) continue;
     const timeZone = isValidTimeZone(schedule.timezone) ? schedule.timezone : "UTC";
     const list = sitterDoses.get(schedule.user_id) ?? [];
-    list.push({ id: row.id, label: schedule.label, pet: schedule.subject_name ?? "", amount: (schedule.dose_amount ?? "").trim(), when: `Due ${formatLocalClock(new Date(row.due_at), timeZone)}` });
+    list.push({ id: row.id, label: schedule.label, pet: schedule.subject_name ?? "", amount: (schedule.dose_amount ?? "").trim(), how: (schedule.dose_how ?? "").trim(), when: `Due ${formatLocalClock(new Date(row.due_at), timeZone)}` });
     sitterDoses.set(schedule.user_id, list);
   }
   for (const [owner, items] of sitterDoses) {
@@ -180,7 +184,7 @@ async function materializeDoseReminders(now: Date): Promise<{ created: number; s
       const it = items[0];
       await sendToMembers(owner, null, JSON.stringify({
         title: `💊 Dose due: ${it.label}`,
-        body: (it.pet ? `${it.pet} — ` : "") + (it.amount ? `${it.amount} · ` : "") + it.when,
+        body: (it.pet ? `${it.pet} — ` : "") + (it.amount ? `${it.amount} · ` : "") + (it.how ? `${it.how} · ` : "") + it.when,
         tag: `dose-${it.id}`,
         url: `./doses.html#dose=${it.id}`,
         source: "dose",
