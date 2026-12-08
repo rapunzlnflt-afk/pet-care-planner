@@ -1,9 +1,16 @@
 # Pawfolio — Pet Care Planner
 
-The live web app + Etsy buyer's downloadable file.
+The full Pawfolio app, a pet-care PWA sold on the CleartrackApps storefront. Pawfolio Free is free for good; Pawfolio Complete is an optional paid subscription unlocked with a license key.
 
 **Live URL:** https://cleartrackapps.com/pet-care-planner/
-**Etsy listing:** https://www.etsy.com/listing/4487742972/pet-care-planner-app
+**Product page:** https://cleartrackapps.com/pawfolio/
+**Current version:** see `version.json` (the in-app "Check for updates" reads it)
+
+Old Etsy links (`/go/pawfolio-etsy/`) redirect to the product page. Pawfolio is no longer sold or delivered as an Etsy download.
+
+## Licensing
+
+Pawfolio Complete keys are checked by the CleartrackApps key server (Supabase Edge Function `licenses`, source in the medical-records-keeper repo). Keys bought through Lemon Squeezy keep working through the fallback until 2027-03-01. A key works on up to 3 devices. Buyers who lose a key or hit the device limit email cleartrackapps@gmail.com.
 
 ## Repos in this project
 
@@ -11,10 +18,10 @@ This product has **two separate GitHub repos**. They are NOT linked — a commit
 
 | Repo | What it is | Live URL |
 |------|-----------|----------|
-| **pet-care-planner** (this repo) | The full app — what visitors and Etsy buyers see | https://cleartrackapps.com/pet-care-planner/ |
+| **pet-care-planner** (this repo) | The full app — Pawfolio Free and Pawfolio Complete | https://cleartrackapps.com/pet-care-planner/ |
 | **pet-care-planner-demo** | Cut-down demo for prospective buyers (resets data on refresh, Export/Import/Print disabled, etc.) | https://cleartrackapps.com/pet-care-planner-demo/ |
 
-**If you change a feature, color, font, or layout that should appear in both, you have to commit it to BOTH repos.** The demo always keeps its 7 restrictions (DEMO_MODE flag, banner, disabled Export/Import/Check Updates/Print, no service worker, no silent update check, localStorage clear on load).
+**If you change a feature, color, font, or layout that should appear in both, you have to commit it to BOTH repos.** The demo keeps its restrictions (demo banner, no license, no service worker, its own storage keys so it never touches the full app's data); see the demo repo's README.
 
 ## Files in this repo
 
@@ -25,6 +32,8 @@ This product has **two separate GitHub repos**. They are NOT linked — a commit
 | `sw.js` | Service worker — controls PWA caching |
 | `manifest.json` | PWA install manifest |
 | `icon-192.png`, `icon-512.png` | App icons |
+| `vendor/` | Leaflet (Clients map) and html2canvas (PDFs), vendored, no CDN |
+| `NOTIFICATIONS.md`, `PUSH_SETUP.md`, `SITTER_INBOX.md` | Reminders, phone push and sitter inbox setup notes |
 
 ## Sitter inbox backend
 
@@ -48,9 +57,9 @@ Clients tab > **Map** shows every client with an address on one map, for plannin
 
 When making a change that the user should see:
 
-1. Bump `<meta name="app-version" content="X.X.X">` (line 9) in `index.html`
+1. Bump `<meta name="app-version" content="X.X.X">` in `index.html`
 2. Update `"version"` and `"released"` in `version.json`
-3. Bump `CACHE_NAME` in `sw.js` (e.g. `pet-care-planner-79` → `pet-care-planner-80`) — this forces installed PWAs to flush their cache and pull the new files
+3. Bump `CACHE_NAME` in `sw.js` (e.g. `pet-care-planner-241` → `pet-care-planner-242`) — this forces installed PWAs to flush their cache and pull the new files
 4. If the change is user-facing, also commit a parallel update to the `pet-care-planner-demo` repo
 
 GitHub Pages auto-deploys from `main`. Live site updates ~1 minute after pushing.
