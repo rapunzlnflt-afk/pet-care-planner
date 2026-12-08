@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.59.0">
+                          <meta name="app-version" content="3.60.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -3336,6 +3336,7 @@ body.pf-ho-lock{overflow:hidden;}
     handleMedType();
     applyMissedUI();
     refreshAll();
+    if(editId && typeof window.pfMedSaved === 'function') window.pfMedSaved(editId, name, pet ? pet.name : '');
   });
 
   function medEditId() {
@@ -17352,6 +17353,67 @@ try {
       mark(c, false);
     }
   };
+})();
+</script>
+<!-- v3.60.0: after an edited medication is saved, close the Add a Medication
+     card and point to the updated card with an "Updated" badge and a message. -->
+<style>
+  .pf-saved-up { outline: 2px solid #16a34a; outline-offset: 2px; }
+  .pf-saved-up.pf-saved-pulse { animation: pfSavedPulse 1.1s ease-out 2; }
+  .pf-saved-badge { display: inline-block; margin-bottom: 6px; padding: 2px 8px; border-radius: 999px; background: #16a34a; color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .02em; }
+  .pf-saved-up.pf-saved-fade { outline-color: transparent; transition: outline-color .6s; }
+  .pf-saved-up.pf-saved-fade .pf-saved-badge { opacity: 0; transition: opacity .6s; }
+  .pf-saved-toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: #166534; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 10003; width: max-content; max-width: calc(100% - 32px); text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.18); pointer-events: none; }
+  @keyframes pfSavedPulse { 0% { box-shadow: 0 0 0 0 rgba(22,163,74,.45); } 100% { box-shadow: 0 0 0 12px rgba(22,163,74,0); } }
+  @media (prefers-reduced-motion: reduce) { .pf-saved-up.pf-saved-pulse { animation: none; } }
+</style>
+<script>
+(function(){
+  var SHOW_MS = 6000, shown = null;
+  function list(){ return document.getElementById('medications-list'); }
+  function find(id){ var l = list(); return l ? l.querySelector('[data-med-card="' + id + '"]') : null; }
+  function mark(c, pulse){
+    if(!c || c.classList.contains('pf-saved-up')) return;
+    c.classList.add('pf-saved-up'); if(pulse) c.classList.add('pf-saved-pulse');
+    var b = document.createElement('span'); b.className = 'pf-saved-badge'; b.textContent = '\u2713 Updated';
+    c.insertBefore(b, c.firstChild);
+  }
+  function clear(){
+    Array.prototype.forEach.call(document.querySelectorAll('.pf-saved-up'), function(x){
+      x.classList.remove('pf-saved-up', 'pf-saved-pulse', 'pf-saved-fade');
+      var b = x.querySelector('.pf-saved-badge'); if(b) b.remove();
+    });
+  }
+  function fade(){
+    var c = shown && find(shown.id); if(c) c.classList.add('pf-saved-fade');
+    setTimeout(function(){ clear(); shown = null; }, 650);
+  }
+  window.pfMedSaved = function(id, name, pet){
+    try {
+      if(typeof window.pfCollapseFormCard === 'function') window.pfCollapseFormCard('med-form');
+      clear();
+      if(shown && shown.timer) clearTimeout(shown.timer);
+      shown = { id: String(id), until: Date.now() + SHOW_MS };
+      shown.timer = setTimeout(fade, SHOW_MS);
+      var c = find(shown.id);
+      mark(c, true);
+      Array.prototype.forEach.call(document.querySelectorAll('.pf-saved-toast'), function(x){ x.remove(); });
+      var t = document.createElement('div');
+      t.className = 'pf-saved-toast'; t.setAttribute('role', 'status');
+      t.textContent = '\u2713 ' + (pet ? pet + '\u2019s ' : '') + (name || 'Medication') + ' updated';
+      document.body.appendChild(t);
+      setTimeout(function(){ t.remove(); }, 3500);
+      if(c) setTimeout(function(){ c.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, 30);
+    } catch(e){}
+  };
+  // Keep the badge if the list redraws while it's showing.
+  function watch(){
+    var l = list(); if(!l || !window.MutationObserver) return;
+    new MutationObserver(function(){
+      if(shown && Date.now() < shown.until) mark(find(shown.id), false);
+    }).observe(l, { childList: true });
+  }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
 })();
 </script>
 <!-- v3.59.0: structured dose ("Comes as" + "Give"). Writes the dose out in
