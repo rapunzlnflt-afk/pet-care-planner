@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.56.0">
+                          <meta name="app-version" content="3.57.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -3394,7 +3394,8 @@ body.pf-ho-lock{overflow:hidden;}
       ? `<button type="button" class="pf-dose-early" style="display:block;margin-top:2px;" onclick="markRefilled(${m.__id})">${supp ? '✓ Reordered — set next date' : '✓ Refilled — set next date'}</button>`
       : '';
     const open = isEditing || medDetailsOpen.has(String(m.__id));
-    return `<div class="card p-4"${isEditing ? ' style="box-shadow:0 0 0 2px #5B5BD6;border-color:#5B5BD6;"' : ''}>
+    const nextAt = !archived && typeof window.pfDoseNextAt === 'function' ? window.pfDoseNextAt(m) : null;
+    return `<div class="card p-4" data-med-card="${m.__id}" data-med-name="${escHtml(m.name)}" data-med-pet="${escHtml(m.petName || '')}" data-next-at="${nextAt || ''}"${isEditing ? ' style="box-shadow:0 0 0 2px #5B5BD6;border-color:#5B5BD6;"' : ''}>
       <div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
           <span class="font-heading font-bold text-primary">${escHtml(m.name)}</span>
@@ -3535,6 +3536,7 @@ body.pf-ho-lock{overflow:hidden;}
     // v3.53.0: say which time zone dose times are in while the phone is elsewhere.
     const zoneNote = typeof window.pfDoseZoneNote === 'function' ? window.pfDoseZoneNote() : '';
     if(zoneNote) el.insertAdjacentHTML('afterbegin', zoneNote);
+    if(typeof window.pfMedShiftRun === 'function') window.pfMedShiftRun();
   }
 
   window.pfRenderMedications = renderMedications;
@@ -14310,8 +14312,16 @@ try {
     setTimeout(function(){ t.remove(); }, 3200);
   }
 
+  function medOfEvent(eventId){
+    var k = Object.keys(state).filter(function(x){ return state[x].pending && String(state[x].pending.id) === String(eventId); })[0];
+    return k == null ? null : k;
+  }
+  function shift(fn, a, b){ if(typeof window[fn] === 'function') window[fn](a, b); }
   window.pfDoseLog = function(eventId, taken, force){
+    var mid = medOfEvent(eventId);
+    if(mid != null) shift('pfMedShiftArm', mid, taken);
     return rpcLog(eventId, taken, force).then(function(res){
+      shift('pfMedShiftReady', !(res.outcome === 'too_soon' || res.outcome === 'already_logged'));
       if(res.outcome === 'too_soon'){
         var mins = res.minutes_ago || 0;
         var ago = mins < 1 ? 'just now' : mins < 60 ? (mins + ' minute' + (mins === 1 ? '' : 's') + ' ago') : (Math.round(mins / 6) / 10 + ' hours ago');
@@ -14329,6 +14339,7 @@ try {
       // A logged dose shows its own "Given 2:14 PM · Undo" bar on the card.
       return refresh().then(function(){ return res; });
     }).catch(function(err){
+      shift('pfMedShiftReady', false);
       toast('Could not record the dose. Check your connection and try again.');
       throw err;
     });
@@ -14440,7 +14451,7 @@ try {
     ov.querySelector('#pf-dose-time-cancel').onclick = function(){ closeSheet(); if(onBack) onBack(); };
     if(onBack) ov.addEventListener('click', function(e){ if(e.target === ov) onBack(); });
   }
-  function givenAtSheet(ev, name, pet, rolling, onDone, onCancel){
+  function givenAtSheet(ev, name, pet, rolling, onDone, onCancel, medId){
     var due = new Date(ev.due_at);
     var ov = sheet(
       '<h2 id="pf-dose-title">When was it given?</h2>' +
@@ -14460,11 +14471,13 @@ try {
       if(!at){ err.textContent = 'Enter the time it was given.'; return; }
       if(at.getTime() < Date.now() - 12 * 3600000){ err.textContent = 'That\u2019s more than 12 hours ago.'; return; }
       btn.disabled = true; err.textContent = '';
+      if(medId != null) shift('pfMedShiftArm', medId, true);
       window.getSupabase().then(function(sb){
         return sb.rpc('pawfolio_log_dose', { p_event_id: ev.id, p_taken: true, p_at: at.toISOString(), p_force: !!force, p_actor_label: ownerLabel() });
       }).then(function(r){
         if(r.error) throw r.error;
         var res = r.data || {};
+        if(medId != null) shift('pfMedShiftReady', !(res.outcome === 'too_soon' || res.outcome === 'already_logged'));
         if(res.outcome === 'too_soon'){
           btn.disabled = false;
           var mins = res.minutes_ago || 0;
@@ -14479,10 +14492,11 @@ try {
         }
         if(res.outcome === 'already_logged'){ err.textContent = res.taken_at ? 'Already given ' + when(new Date(res.taken_at)) + '.' : 'This dose was already recorded.'; return; }
         closeSheet();
-        toast('Given ' + when(new Date(res.taken_at)) + '.' + (res.next_due_at ? ' Next dose ' + when(new Date(res.next_due_at)) + '.' : ''));
+        // From a card, the list says what's up next instead.
+        if(medId == null) toast('Given ' + when(new Date(res.taken_at)) + '.' + (res.next_due_at ? ' Next dose ' + when(new Date(res.next_due_at)) + '.' : ''));
         if(onDone) onDone(res);
         return refresh().then(function(){ if(onCancel) onCancel(); });
-      }).catch(function(){ err.textContent = 'Could not record the dose. Check your connection and try again.'; btn.disabled = false; });
+      }).catch(function(){ if(medId != null) shift('pfMedShiftReady', false); err.textContent = 'Could not record the dose. Check your connection and try again.'; btn.disabled = false; });
     }
     ov.querySelector('#pf-dose-time-save').onclick = function(){ save(false); };
   }
@@ -14490,7 +14504,7 @@ try {
     var st = state[medId];
     if(!st || !st.pending){ return rerender(); }
     var m = meds().filter(function(x){ return String(x.__id) === String(medId); })[0] || {};
-    givenAtSheet(st.pending, m.name, m.petName, !!everyOf(m));
+    givenAtSheet(st.pending, m.name, m.petName, !!everyOf(m), null, null, medId);
   };
 
   // ---- record a missed dose as given (v3.36.0) ----
@@ -17191,3 +17205,110 @@ try {
 })();
 </script>
 <!-- PF-SITTER-MODE:END -->
+<!-- v3.57.0: make the switch to the next medication obvious after Given/Skip.
+     Cards slide to their new places, the one due next gets an "Up next"
+     outline for a few seconds, and a message names it and its time. -->
+<style>
+  #medications-list [data-med-card] { position: relative; }
+  .pf-next-up { outline: 2px solid #5B5BD6; outline-offset: 2px; }
+  .pf-next-up.pf-next-pulse { animation: pfNextPulse 1.1s ease-out 2; }
+  .pf-next-badge { display: inline-block; margin-bottom: 6px; padding: 2px 8px; border-radius: 999px; background: #5B5BD6; color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .02em; }
+  .pf-next-up.pf-next-fade { outline-color: transparent; transition: outline-color .6s; }
+  .pf-next-up.pf-next-fade .pf-next-badge { opacity: 0; transition: opacity .6s; }
+  .pf-next-toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: #1f2937; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 10003; width: max-content; max-width: calc(100% - 32px); text-align: center; box-shadow: 0 6px 20px rgba(0,0,0,.18); pointer-events: none; }
+  @keyframes pfNextPulse { 0% { box-shadow: 0 0 0 0 rgba(91,91,214,.45); } 100% { box-shadow: 0 0 0 12px rgba(91,91,214,0); } }
+  @media (prefers-reduced-motion: reduce) { .pf-next-up.pf-next-pulse { animation: none; } }
+</style>
+<script>
+(function(){
+  var SHOW_MS = 7000;
+  var armed = null;      // { medId, taken, rects, ready }
+  var shown = null;      // { id, until, timer }
+  function list(){ return document.getElementById('medications-list'); }
+  function cards(){ var el = list(); return el ? Array.prototype.slice.call(el.querySelectorAll('[data-med-card]')) : []; }
+  function clock(d){ return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  function when(d){
+    var t = new Date(), tm = new Date(t.getFullYear(), t.getMonth(), t.getDate() + 1);
+    if(d.toDateString() === t.toDateString()) return clock(d);
+    if(d.toDateString() === tm.toDateString()) return 'tomorrow ' + clock(d);
+    return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + clock(d);
+  }
+  // Call just before recording a dose from a medication card.
+  window.pfMedShiftArm = function(medId, taken){
+    var rects = {};
+    cards().forEach(function(c){ rects[c.getAttribute('data-med-card')] = c.getBoundingClientRect().top; });
+    armed = { medId: String(medId), taken: taken !== false, rects: rects, ready: false };
+  };
+  // Call once the dose is recorded (before the list is redrawn), or with
+  // false when nothing was recorded.
+  window.pfMedShiftReady = function(ok){ if(!armed) return; if(ok === false) armed = null; else armed.ready = true; };
+  function soonest(){
+    var best = null, bt = Infinity;
+    cards().forEach(function(c){ var t = Number(c.getAttribute('data-next-at')); if(t && t < bt){ bt = t; best = c; } });
+    return best;
+  }
+  function mark(c, pulse){
+    if(!c || c.classList.contains('pf-next-up')) return;
+    c.classList.add('pf-next-up'); if(pulse) c.classList.add('pf-next-pulse');
+    var b = document.createElement('span'); b.className = 'pf-next-badge'; b.textContent = 'Up next';
+    c.insertBefore(b, c.firstChild);
+  }
+  function fade(){
+    var c = shown && list() && list().querySelector('[data-med-card="' + shown.id + '"]');
+    if(c) c.classList.add('pf-next-fade');
+    setTimeout(function(){ cards().forEach(function(x){ x.classList.remove('pf-next-up', 'pf-next-pulse', 'pf-next-fade'); var b = x.querySelector('.pf-next-badge'); if(b) b.remove(); }); }, 650);
+    shown = null;
+  }
+  function message(a, c){
+    var name = c.getAttribute('data-med-name') || 'Next medication', pet = c.getAttribute('data-med-pet');
+    var at = new Date(Number(c.getAttribute('data-next-at')));
+    var head = a.taken ? 'Given.' : 'Skipped.';
+    var body = c.getAttribute('data-med-card') === a.medId
+      ? ' Still up next: ' + name + ' again at ' + when(at) + '.'
+      : ' Up next: ' + name + (pet ? ' for ' + pet : '') + ' at ' + when(at) + '.';
+    var t = document.createElement('div');
+    t.className = 'pf-next-toast'; t.setAttribute('role', 'status');
+    var bar = document.getElementById('demo-buybar');
+    if(bar && bar.offsetHeight) t.style.bottom = (bar.offsetHeight + 14) + 'px';
+    Array.prototype.forEach.call(document.querySelectorAll('.pf-next-toast'), function(x){ x.remove(); });
+    t.textContent = head + body;
+    document.body.appendChild(t);
+    setTimeout(function(){ t.remove(); }, 4500);
+  }
+  // Runs at the end of every medications redraw.
+  window.pfMedShiftRun = function(){
+    if(armed && armed.ready){
+      var a = armed; armed = null;
+      var still = !window.matchMedia || !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var nx = soonest(), natural = nx ? nx.getBoundingClientRect().top : 0;
+      if(still){
+        cards().forEach(function(c){
+          var old = a.rects[c.getAttribute('data-med-card')];
+          if(old == null) return;
+          var dy = old - c.getBoundingClientRect().top;
+          if(Math.abs(dy) < 2) return;
+          c.style.transition = 'none'; c.style.transform = 'translateY(' + dy + 'px)';
+          void c.offsetHeight;
+          c.style.transition = 'transform .45s ease'; c.style.transform = '';
+          setTimeout(function(){ c.style.transition = ''; }, 500);
+        });
+      }
+      if(nx){
+        if(shown && shown.timer) clearTimeout(shown.timer);
+        shown = { id: nx.getAttribute('data-med-card'), until: Date.now() + SHOW_MS };
+        shown.timer = setTimeout(fade, SHOW_MS);
+        mark(nx, true);
+        message(a, nx);
+        // Scroll only when its new place is off screen (measured before sliding).
+        if(natural < 60 || natural > window.innerHeight - 120) nx.scrollIntoView({ behavior: still ? 'smooth' : 'auto', block: 'center' });
+      }
+      return;
+    }
+    // A redraw for another reason keeps the outline while it's still showing.
+    if(shown && Date.now() < shown.until){
+      var c = list() && list().querySelector('[data-med-card="' + shown.id + '"]');
+      mark(c, false);
+    }
+  };
+})();
+</script>
