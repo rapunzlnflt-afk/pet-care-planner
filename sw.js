@@ -136,6 +136,8 @@ self.addEventListener('fetch', event => {
 
   const req = event.request;
   const url = new URL(req.url);
+  // v3.60.0: the sitter dose page asks the network directly for its newest copy.
+  if (url.searchParams.has('pf-fresh')) return;
 
   // Treat the app page itself as a "navigation" / document request.
   const isPageDocument =
