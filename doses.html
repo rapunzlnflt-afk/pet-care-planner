@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <!-- v3.60.0: lets sw.js notice a newer copy of this page and tell it to reload. Bump when this page changes. -->
-  <meta name="app-version" content="3.60.0">
+  <meta name="app-version" content="3.61.0">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
@@ -34,6 +34,7 @@
     .med h2{ margin:0; font-size:19px; font-weight:800; overflow-wrap:anywhere; }
     .pet{ font-size:15px; color:var(--muted); margin-top:2px; }
     .amount{ margin-top:6px; font-size:16px; font-weight:700; color:var(--ink); overflow-wrap:anywhere; }
+    .how{ display:inline-block; margin-top:6px; padding:3px 10px; border-radius:999px; background:#fef3c7; color:#92400e; font-size:14px; font-weight:700; overflow-wrap:anywhere; }
     .last{ margin-top:12px; padding-top:10px; border-top:1px solid var(--line); font-size:14px; color:var(--muted); }
     .due{ margin-top:12px; font-size:16px; font-weight:800; }
     .due.late{ color:var(--late); }
@@ -184,7 +185,7 @@
     }
     // "Daisy · Every 6 hours" or "Daisy · 8:00 AM, 8:00 PM"
     // v3.58.0: how much to give, from the owner's Dosage.
-    function amountLine(m){ return m.amount ? '<div class="amount">Give: ' + esc(m.amount) + '</div>' : ''; }
+    function amountLine(m){ return (m.amount ? '<div class="amount">Give: ' + esc(m.amount) + '</div>' : '') + (m.how ? '<div class="how">' + esc(m.how) + '</div>' : ''); }
     function subline(m){
       var sched = m.every_hours ? 'Every ' + m.every_hours + ' hour' + (m.every_hours === 1 ? '' : 's')
                 : m.times && m.times.length ? m.times.map(fmtTime).join(', ') : '';

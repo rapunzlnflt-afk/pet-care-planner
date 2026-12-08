@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.60.0">
+                          <meta name="app-version" content="3.61.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -1725,6 +1725,19 @@ body.pf-ho-lock{overflow:hidden;}
         <p id="med-dosage-hint" class="font-body text-xs text-secondary mt-1">Pick what's in the bottle, then how much to give. Your sitter sees the strength and the total.</p>
         <input type="hidden" id="med-dosage">
        </div>
+       <div id="med-how-wrap">
+        <!-- v3.61.0: how to give it. Shown on the card, the sitter's dose page and sitter reminders. -->
+        <label for="med-how" class="block font-body text-sm text-secondary mb-1">How to give</label>
+        <div id="med-how-chips" class="pf-how-chips" role="group" aria-label="Quick picks">
+         <button type="button" data-how="With food">With food</button>
+         <button type="button" data-how="Empty stomach">Empty stomach</button>
+         <button type="button" data-how="In a pill pocket">In a pill pocket</button>
+         <button type="button" data-how="Hide in food">Hide in food</button>
+         <button type="button" data-how="Keep refrigerated">Keep refrigerated</button>
+        </div>
+        <input type="text" id="med-how" maxlength="120" autocomplete="off" placeholder="Tap above or type, e.g., with a treat after">
+        <p class="font-body text-xs text-secondary mt-1">Your sitter sees this with each dose. Keep private notes in Notes.</p>
+       </div>
        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
         <div>
          <label class="block font-body text-sm text-secondary mb-1">Frequency</label>
@@ -3305,6 +3318,7 @@ body.pf-ho-lock{overflow:hidden;}
       petId, petName: pet ? pet.name : '', type,
       name, dosage: document.getElementById('med-dosage').value,
       ...(typeof window.pfDoseAmountFields === 'function' ? window.pfDoseAmountFields() : {}),
+      how: typeof window.pfHowValue === 'function' ? window.pfHowValue() : '',
       frequency: document.getElementById('med-frequency').value,
       start: document.getElementById('med-start').value,
       refill: document.getElementById('med-refill').value,
@@ -3373,6 +3387,7 @@ body.pf-ho-lock{overflow:hidden;}
     document.getElementById('med-other-container').style.display = isPreset ? 'none' : '';
     document.getElementById('med-pet').value = med.petId == null ? '' : String(med.petId);
     document.getElementById('med-dosage').value = med.dosage || '';
+    if(typeof window.pfHowLoad === 'function') window.pfHowLoad(med);
     if(typeof window.pfDoseAmountLoad === 'function') window.pfDoseAmountLoad(med);
     document.getElementById('med-frequency').value = med.frequency || '';
     document.getElementById('med-start').value = med.start || '';
@@ -3444,7 +3459,7 @@ body.pf-ho-lock{overflow:hidden;}
           ${isEditing ? '<span class="type-badge editing">EDITING</span>' : ''}
           ${archived ? '<span class="type-badge editing">ARCHIVED</span>' : ''}
         </div>
-        <p class="font-body text-sm text-secondary">${escHtml(m.petName)}${m.dosage ? ' · ' + escHtml(m.dosage) : ''}${m.frequency ? ' · ' + escHtml(m.frequency) : ''}</p>
+        <p class="font-body text-sm text-secondary">${escHtml(m.petName)}${m.dosage ? ' · ' + escHtml(m.dosage) : ''}${m.how ? ' · ' + escHtml(m.how) : ''}${m.frequency ? ' · ' + escHtml(m.frequency) : ''}</p>
         ${!archived && missingDoseTimes(m.frequency, !!medDoseEvery(m), medDoseTimes(m).length)
           ? `<p class="pf-dose-missed" style="margin-top:8px;">${escHtml(doseShortText(m.frequency, medDoseTimes(m).length, supp ? 'serving' : 'dose'))} Only ${escHtml(medDoseTimes(m).map(fmtDoseTime).join(', '))} ${medDoseTimes(m).length === 1 ? 'is' : 'are'} scheduled.</p>
              <button type="button" class="pf-dose-early" style="display:block;margin-bottom:4px;" onclick="editMed(${m.__id}); pfFillDoseTimes()">Add the missing time</button>`
@@ -3952,7 +3967,7 @@ body.pf-ho-lock{overflow:hidden;}
     meds.forEach(m => {
       const s = sel[m.__id];
       if(s && s.include) {
-        out.push({ name: m.name||'', dosage: m.dosage||'', frequency: m.frequency||'', instructions: (s.instructions||'').trim() });
+        out.push({ name: m.name||'', dosage: m.dosage||'', frequency: m.frequency||'', instructions: (s.instructions||'').trim() || (m.how||'').trim() });
       }
     });
     return out;
@@ -14087,6 +14102,8 @@ try {
           subject_name: m.petName || null,
           // v3.58.0: how much to give, for the sitter's dose page and reminders.
           dose_amount: (m.dosage || '').trim().slice(0, 120) || null,
+          // v3.61.0: how to give it ("With food"), for the sitter too.
+          dose_how: (m.how || '').trim().slice(0, 120) || null,
           // Rolling: each dose is due N hours after the last one was given.
           interval_min: every ? every * 60 : intervalMin(times),
           anchor: every ? 'from_last_dose' : 'fixed', fixed_times: times,
@@ -15975,7 +15992,7 @@ try {
       var s = sel[String(m.__id)] || {};
       return { id: String(m.__id), name: trim(m.name), dose: trim(m.dosage),
         time: [trim(m.frequency), times].filter(Boolean).join(', '),
-        how: trim(s.instructions) || trim(m.notes) };
+        how: trim(s.instructions) || trim(m.how) || trim(m.notes) };
     });
   }
   var PET_FIELDS = ['kind','age','weight','sex','chip','desc','food','treats','health','walk','behave','notes','rabies','insurance'];
@@ -17353,6 +17370,58 @@ try {
       mark(c, false);
     }
   };
+})();
+</script>
+<!-- v3.61.0: "How to give" quick picks. Chips add or remove a phrase in #med-how. -->
+<style>
+  .pf-how-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .pf-how-chips button { padding: 6px 12px; border-radius: 999px; border: 1.5px solid #cbd5e1; background: transparent; color: var(--text-primary, #1f2937); font-size: 14px; font-weight: 600; line-height: 1.2; cursor: pointer; }
+  .pf-how-chips button[aria-pressed="true"] { background: #5B5BD6; border-color: #5B5BD6; color: #fff; }
+</style>
+<script>
+(function(){
+  var PHRASES = ['With food', 'Empty stomach', 'In a pill pocket', 'Hide in food', 'Keep refrigerated'];
+  // Words in older Notes that mean the same thing, used to fill How to give when editing.
+  var FROM_NOTES = [[/with (a )?(meal|food)|after (a )?meal|with breakfast|with dinner/i, 'With food'],
+    [/empty stomach|before (a )?meal|without food/i, 'Empty stomach'],
+    [/pill pocket/i, 'In a pill pocket'], [/hide (it )?in|in (his|her|their) food|mix(ed)? (in|with) food/i, 'Hide in food'],
+    [/refrigerat|keep (it )?cold|fridge/i, 'Keep refrigerated']];
+  function el(){ return document.getElementById('med-how'); }
+  function parts(v){ return String(v || '').split(/\s*[,;]\s*/).map(function(s){ return s.trim(); }).filter(Boolean); }
+  function refresh(){
+    var input = el(); if(!input) return;
+    var have = parts(input.value).map(function(s){ return s.toLowerCase(); });
+    Array.prototype.forEach.call(document.querySelectorAll('#med-how-chips [data-how]'), function(b){
+      b.setAttribute('aria-pressed', have.indexOf(b.getAttribute('data-how').toLowerCase()) >= 0 ? 'true' : 'false');
+    });
+  }
+  window.pfHowRefresh = refresh;
+  window.pfHowValue = function(){ var i = el(); return i ? parts(i.value).join(', ').slice(0, 120) : ''; };
+  window.pfHowLoad = function(med){
+    var i = el(); if(!i) return;
+    var v = (med && med.how) || '';
+    if(!v && med && med.notes){
+      var found = [];
+      FROM_NOTES.forEach(function(p){ if(p[0].test(med.notes) && found.indexOf(p[1]) < 0) found.push(p[1]); });
+      v = found.join(', ');
+    }
+    i.value = v; refresh();
+  };
+  function boot(){
+    var wrap = document.getElementById('med-how-chips'), input = el(), form = document.getElementById('med-form');
+    if(!wrap || !input) return;
+    wrap.addEventListener('click', function(e){
+      var b = e.target.closest ? e.target.closest('[data-how]') : null; if(!b) return;
+      var p = b.getAttribute('data-how'), list = parts(input.value);
+      var idx = list.map(function(s){ return s.toLowerCase(); }).indexOf(p.toLowerCase());
+      if(idx >= 0) list.splice(idx, 1); else list.push(p);
+      input.value = list.join(', ').slice(0, 120); refresh();
+    });
+    input.addEventListener('input', refresh);
+    if(form) form.addEventListener('reset', function(){ setTimeout(refresh, 0); });
+    refresh();
+  }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();
 </script>
 <!-- v3.60.0: after an edited medication is saved, close the Add a Medication
