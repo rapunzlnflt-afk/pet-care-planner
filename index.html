@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.58.0">
+                          <meta name="app-version" content="3.59.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -1683,10 +1683,47 @@ body.pf-ho-lock{overflow:hidden;}
         <label id="med-other-label" class="block font-body text-sm text-secondary mb-1">Medication Name</label>
         <input type="text" id="med-other" placeholder="Enter medication name">
        </div>
-       <div>
-        <label id="med-dosage-label" for="med-dosage" class="block font-body text-sm text-secondary mb-1">Dosage</label>
-        <input type="text" id="med-dosage" maxlength="120" placeholder="e.g., 2 tablets (40 mg)" aria-describedby="med-dosage-hint">
-        <p id="med-dosage-hint" class="font-body text-xs text-secondary mt-1">Say how many to give, like 2 tablets (40 mg), so a sitter knows exactly what to give.</p>
+       <div id="med-dose-builder">
+        <!-- v3.59.0: structured dose. "Comes as" is what's in the bottle, "Give" is each dose.
+             The written-out text goes into #med-dosage, which everything else reads. -->
+        <label id="med-dosage-label" for="med-dose-form" class="block font-body text-sm text-secondary mb-1">Comes as</label>
+        <div class="pf-db-row">
+         <select id="med-dose-form" aria-label="Form">
+          <option value="">Choose…</option>
+          <option value="tablet">Tablet</option>
+          <option value="capsule">Capsule</option>
+          <option value="chew">Chew</option>
+          <option value="liquid">Liquid</option>
+          <option value="injection">Injection</option>
+          <option value="pump">Pump</option>
+          <option value="scoop">Scoop</option>
+          <option value="tube">Tube</option>
+          <option value="other">Other</option>
+         </select>
+         <input type="text" id="med-dose-strength" inputmode="decimal" autocomplete="off" placeholder="Strength" aria-label="Strength">
+         <select id="med-dose-unit" aria-label="Strength unit"></select>
+        </div>
+        <div id="med-dose-give-wrap" style="display:none;margin-top:10px;">
+         <label id="med-dose-give-label" for="med-dose-count" class="block font-body text-sm text-secondary mb-1">Give each time</label>
+         <div class="pf-db-row pf-db-give">
+          <select id="med-dose-count" aria-label="How many">
+           <option value="0.25">¼</option><option value="0.5">½</option><option value="0.75">¾</option>
+           <option value="1" selected>1</option><option value="1.25">1¼</option><option value="1.5">1½</option>
+           <option value="2">2</option><option value="2.5">2½</option><option value="3">3</option>
+           <option value="4">4</option><option value="5">5</option><option value="6">6</option>
+          </select>
+          <input type="text" id="med-dose-amount" inputmode="decimal" autocomplete="off" placeholder="Amount" aria-label="Amount" style="display:none;">
+          <select id="med-dose-give-unit" aria-label="Amount unit" style="display:none;"><option value="mL">mL</option><option value="units">units</option></select>
+          <span id="med-dose-noun" class="font-body text-sm text-primary"></span>
+         </div>
+        </div>
+        <div id="med-dose-other-wrap" style="display:none;margin-top:10px;">
+         <label for="med-dose-text" class="block font-body text-sm text-secondary mb-1">How much to give</label>
+         <input type="text" id="med-dose-text" maxlength="120" autocomplete="off" placeholder="e.g., 1 drop in each ear">
+        </div>
+        <p id="med-dose-preview" class="pf-db-preview" style="display:none;" aria-live="polite"></p>
+        <p id="med-dosage-hint" class="font-body text-xs text-secondary mt-1">Pick what's in the bottle, then how much to give. Your sitter sees the strength and the total.</p>
+        <input type="hidden" id="med-dosage">
        </div>
        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
         <div>
@@ -3221,11 +3258,8 @@ body.pf-ho-lock{overflow:hidden;}
     document.getElementById('med-name-label').textContent = noun + ' *';
     document.getElementById('med-other-label').textContent = noun + ' Name';
     document.getElementById('med-other').placeholder = 'Enter ' + noun.toLowerCase() + ' name';
-    document.getElementById('med-dosage-label').textContent = supp ? 'Amount / Serving' : 'Dosage';
-    document.getElementById('med-dosage').placeholder = supp ? 'e.g., 1 chew or 2 capsules (500 mg)' : 'e.g., 2 tablets (40 mg)';
-    document.getElementById('med-dosage-hint').textContent = supp
-      ? 'Say how many to give, like 2 capsules (500 mg), so a sitter knows exactly what to give.'
-      : 'Say how many to give, like 2 tablets (40 mg), so a sitter knows exactly what to give.';
+    // v3.59.0: structured "Comes as" / "Give" dose.
+    if(typeof window.pfDoseAmountRefresh === 'function') window.pfDoseAmountRefresh();
     document.getElementById('med-refill-label').textContent = supp ? 'Reorder Date' : 'Refill Date';
     document.getElementById('med-vet-field').style.display = supp ? 'none' : '';
     document.getElementById('med-refill-row').style.gridTemplateColumns = supp ? '1fr' : '1fr 1fr';
@@ -3270,6 +3304,7 @@ body.pf-ho-lock{overflow:hidden;}
     const fields = {
       petId, petName: pet ? pet.name : '', type,
       name, dosage: document.getElementById('med-dosage').value,
+      ...(typeof window.pfDoseAmountFields === 'function' ? window.pfDoseAmountFields() : {}),
       frequency: document.getElementById('med-frequency').value,
       start: document.getElementById('med-start').value,
       refill: document.getElementById('med-refill').value,
@@ -3337,6 +3372,7 @@ body.pf-ho-lock{overflow:hidden;}
     document.getElementById('med-other-container').style.display = isPreset ? 'none' : '';
     document.getElementById('med-pet').value = med.petId == null ? '' : String(med.petId);
     document.getElementById('med-dosage').value = med.dosage || '';
+    if(typeof window.pfDoseAmountLoad === 'function') window.pfDoseAmountLoad(med);
     document.getElementById('med-frequency').value = med.frequency || '';
     document.getElementById('med-start').value = med.start || '';
     document.getElementById('med-refill').value = med.refill || '';
@@ -17316,5 +17352,159 @@ try {
       mark(c, false);
     }
   };
+})();
+</script>
+<!-- v3.59.0: structured dose ("Comes as" + "Give"). Writes the dose out in
+     full, with strength per tablet and the total, into #med-dosage. -->
+<style>
+  .pf-db-row { display: grid; grid-template-columns: 1.2fr 0.8fr 1.2fr; gap: 8px; }
+  #med-dose-builder select { padding-left: 10px !important; padding-right: 28px; background-position: right 9px center; }
+  #med-dose-builder input { padding-left: 10px; padding-right: 10px; }
+  .pf-db-row.pf-db-give { grid-template-columns: 1fr 2fr; align-items: center; }
+  .pf-db-row.pf-db-give.pf-db-liquid { grid-template-columns: 1fr 1fr 1fr; }
+  .pf-db-preview { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(91,91,214,0.07); border: 1px solid rgba(91,91,214,0.22); font-size: 14px; color: var(--text-primary, #1f2937); line-height: 1.4; }
+  .pf-db-preview strong { font-weight: 700; }
+</style>
+<script>
+(function(){
+  var COUNT = { tablet: ['tablet', 'tablets'], capsule: ['capsule', 'capsules'], chew: ['chew', 'chews'],
+                pump: ['pump', 'pumps'], scoop: ['scoop', 'scoops'], tube: ['tube', 'tubes'] };
+  var LIQUID = { liquid: 1, injection: 1 };
+  var UNITS_COUNT = ['mg', 'mcg', 'g', 'IU'], UNITS_LIQUID = ['mg/mL', 'mcg/mL', 'units/mL'];
+  var FRAC = { 0.25: '\u00bc', 0.5: '\u00bd', 0.75: '\u00be' };
+  function $(id){ return document.getElementById(id); }
+  function num(v){ var n = parseFloat(String(v == null ? '' : v).replace(',', '.')); return isFinite(n) && n > 0 ? n : 0; }
+  function fmt(n){ return String(Math.round(n * 100) / 100); }
+  function frac(n){ var w = Math.floor(n), f = Math.round((n - w) * 100) / 100; return FRAC[f] ? (w ? w : '') + FRAC[f] : fmt(n); }
+  function supp(){ var t = $('med-type'); return !!t && t.value === 'supplement'; }
+
+  // The written-out dose. Exposed so it can be tested on its own.
+  window.pfDoseAmountText = function(d){
+    var form = d.form, s = num(d.strength), u = d.unit || '';
+    if(!form) return '';
+    if(form === 'other') return String(d.text || '').trim().slice(0, 120);
+    if(COUNT[form]){
+      var c = num(d.count) || 1, noun = COUNT[form][c <= 1 ? 0 : 1];
+      var head = frac(c) + ' ' + noun;
+      if(!s) return head;
+      if(c === 1) return head + ' (' + fmt(s) + ' ' + u + ')';
+      return head + ' (' + fmt(s) + ' ' + u + ' per ' + COUNT[form][0] + ', ' + fmt(s * c) + ' ' + u + ' total)';
+    }
+    if(LIQUID[form]){
+      var a = num(d.amount); if(!a) return '';
+      var gu = d.giveUnit === 'units' ? 'units' : 'mL', base = u.split('/')[0];
+      var g = fmt(a) + ' ' + (gu === 'units' && a === 1 ? 'unit' : gu);
+      if(!s) return g;
+      if(gu === 'mL') return g + ' (' + fmt(s) + ' ' + u + ', ' + fmt(s * a) + ' ' + base + ' total)';
+      // Given in units: say how much liquid that is when the strength is units/mL.
+      return u === 'units/mL' ? g + ' (' + fmt(s) + ' units/mL, ' + fmt(a / s) + ' mL)' : g + ' (' + fmt(s) + ' ' + u + ')';
+    }
+    return '';
+  };
+
+  function read(){
+    return { form: $('med-dose-form').value, strength: $('med-dose-strength').value.trim(), unit: $('med-dose-unit').value,
+             count: $('med-dose-count').value, amount: $('med-dose-amount').value.trim(), giveUnit: $('med-dose-give-unit').value,
+             text: $('med-dose-text').value };
+  }
+  function setUnits(form, want){
+    var sel = $('med-dose-unit'), list = LIQUID[form] ? UNITS_LIQUID : UNITS_COUNT;
+    var cur = want || sel.value;
+    sel.innerHTML = list.map(function(u){ return '<option value="' + u + '">' + u + '</option>'; }).join('');
+    sel.value = list.indexOf(cur) >= 0 ? cur : list[0];
+  }
+  var lastKind = '';
+  function refresh(){
+    if(!$('med-dose-form')) return;
+    var d = read(), form = d.form, kind = !form ? '' : form === 'other' ? 'other' : LIQUID[form] ? 'liquid' : 'count';
+    if(kind !== lastKind){ setUnits(form); lastKind = kind; }
+    $('med-dosage-label').textContent = 'Comes as';
+    var showStrength = kind === 'count' || kind === 'liquid';
+    $('med-dose-strength').style.visibility = showStrength ? '' : 'hidden';
+    $('med-dose-unit').style.visibility = showStrength ? '' : 'hidden';
+    $('med-dose-strength').placeholder = kind === 'liquid' ? 'e.g., 50' : 'e.g., 200';
+    $('med-dose-give-wrap').style.display = kind === 'count' || kind === 'liquid' ? '' : 'none';
+    $('med-dose-other-wrap').style.display = kind === 'other' ? '' : 'none';
+    $('med-dose-give-label').textContent = supp() ? 'Give each serving' : 'Give each dose';
+    var row = $('med-dose-give-wrap').querySelector('.pf-db-give');
+    row.classList.toggle('pf-db-liquid', kind === 'liquid');
+    $('med-dose-count').style.display = kind === 'count' ? '' : 'none';
+    $('med-dose-amount').style.display = kind === 'liquid' ? '' : 'none';
+    $('med-dose-give-unit').style.display = kind === 'liquid' ? '' : 'none';
+    var unitsOpt = $('med-dose-give-unit').querySelector('option[value="units"]');
+    if(unitsOpt){ unitsOpt.hidden = form !== 'injection'; if(form !== 'injection') $('med-dose-give-unit').value = 'mL'; }
+    var c = num(d.count) || 1;
+    $('med-dose-noun').textContent = kind === 'count' ? COUNT[form][c <= 1 ? 0 : 1] : '';
+    $('med-dose-amount').placeholder = $('med-dose-give-unit').value === 'units' ? 'e.g., 2' : 'e.g., 1.5';
+    var text = window.pfDoseAmountText(read());
+    $('med-dosage').value = text;
+    var pv = $('med-dose-preview');
+    if(text){ pv.style.display = ''; pv.innerHTML = 'Your sitter sees: <strong></strong>'; pv.querySelector('strong').textContent = 'Give ' + text; }
+    else { pv.style.display = 'none'; pv.textContent = ''; }
+  }
+  window.pfDoseAmountRefresh = refresh;
+
+  // Saved with the medication so the fields come back when it's edited.
+  window.pfDoseAmountFields = function(){
+    var d = read();
+    if(!d.form) return { doseForm: '', doseStrength: '', doseUnit: '', doseCount: '', doseAmount: '', doseGiveUnit: '' };
+    var liquid = !!LIQUID[d.form], count = !!COUNT[d.form];
+    return { doseForm: d.form,
+             doseStrength: count || liquid ? (num(d.strength) ? fmt(num(d.strength)) : '') : '',
+             doseUnit: count || liquid ? d.unit : '',
+             doseCount: count ? String(num(d.count) || 1) : '',
+             doseAmount: liquid ? (num(d.amount) ? fmt(num(d.amount)) : '') : '',
+             doseGiveUnit: liquid ? d.giveUnit : '' };
+  };
+
+  // Older medications have only the typed Dosage. Read "2 tablets (40 mg)"
+  // or "16 mg" back into the fields when it's clear; otherwise use Other.
+  function parseLegacy(t){
+    t = String(t || '').trim(); if(!t) return { form: '' };
+    var strength = /(\d+(?:[.,]\d+)?)\s*(mg|mcg|g|iu)\b/i.exec(t);
+    var m = /^(\d+(?:\.\d+)?|\d?[\u00bc\u00bd\u00be])\s*(tablet|tab|capsule|cap|chew|pump|scoop|tube)s?\b/i.exec(t);
+    var rest = m ? t.slice(m[0].length).replace(/[()\s]/g, '') : '';
+    var strengthOnly = strength && strength[0].replace(/\s/g, '').length === rest.length;
+    if(m && (!rest || strengthOnly)){
+      var f = m[2].toLowerCase(); f = f === 'tab' ? 'tablet' : f === 'cap' ? 'capsule' : f;
+      var cs = m[1], cnt = /[\u00bc\u00bd\u00be]/.test(cs) ? (parseInt(cs, 10) || 0) + ({ '\u00bc': 0.25, '\u00bd': 0.5, '\u00be': 0.75 })[cs.slice(-1)] : parseFloat(cs);
+      var unit = strength ? (strength[2].toLowerCase() === 'iu' ? 'IU' : strength[2].toLowerCase()) : 'mg';
+      return { form: f, count: String(cnt), strength: strength ? strength[1].replace(',', '.') : '', unit: unit };
+    }
+    return { form: 'other', text: t, strength: strength ? strength[1] : '', unit: strength ? strength[2].toLowerCase() : '' };
+  }
+  window.pfDoseAmountLoad = function(m){
+    if(!$('med-dose-form')) return;
+    var d = m && m.doseForm ? { form: m.doseForm, strength: m.doseStrength || '', unit: m.doseUnit || '', count: m.doseCount || '1',
+                                amount: m.doseAmount || '', giveUnit: m.doseGiveUnit || 'mL', text: m.doseForm === 'other' ? (m.dosage || '') : '' }
+                             : parseLegacy(m && m.dosage);
+    $('med-dose-form').value = d.form || '';
+    lastKind = ''; setUnits(d.form, d.unit);
+    $('med-dose-strength').value = d.strength || '';
+    $('med-dose-count').value = d.count && $('med-dose-count').querySelector('option[value="' + d.count + '"]') ? d.count : '1';
+    $('med-dose-amount').value = d.amount || '';
+    $('med-dose-give-unit').value = d.giveUnit === 'units' ? 'units' : 'mL';
+    $('med-dose-text').value = d.form === 'other' ? (d.text || '') : '';
+    pendingStrength = d.form === 'other' && d.strength ? { s: d.strength, u: d.unit } : null;
+    refresh();
+  };
+  // A typed "40 mg" filed under Other carries over when a form is picked.
+  var pendingStrength = null;
+  function wire(){
+    var f = $('med-dose-form'); if(!f || f.__pfdb) return; f.__pfdb = 1;
+    f.addEventListener('change', function(){
+      if(pendingStrength && f.value !== 'other' && !$('med-dose-strength').value){
+        lastKind = ''; setUnits(f.value, pendingStrength.u); $('med-dose-strength').value = pendingStrength.s; pendingStrength = null;
+      }
+      refresh();
+    });
+    ['med-dose-strength', 'med-dose-unit', 'med-dose-count', 'med-dose-amount', 'med-dose-give-unit', 'med-dose-text'].forEach(function(id){
+      $(id).addEventListener('input', refresh); $(id).addEventListener('change', refresh);
+    });
+    var form = $('med-form');
+    if(form) form.addEventListener('reset', function(){ setTimeout(function(){ pendingStrength = null; lastKind = ''; refresh(); }, 0); });
+    refresh();
+  }
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wire); else wire();
 })();
 </script>
