@@ -33,11 +33,16 @@ This product has **two separate GitHub repos**. They are NOT linked — a commit
 | `manifest.json` | PWA install manifest |
 | `icon-192.png`, `icon-512.png` | App icons |
 | `vendor/` | Leaflet (Clients map) and html2canvas (PDFs), vendored, no CDN |
-| `NOTIFICATIONS.md`, `PUSH_SETUP.md`, `SITTER_INBOX.md` | Reminders, phone push and sitter inbox setup notes |
+| `chores.html`, `chores-core.js`, `chores.webmanifest` | Pet Chores family link page and shared chores UI (v3.62.0) |
+| `NOTIFICATIONS.md`, `PUSH_SETUP.md`, `SITTER_INBOX.md`, `PET_CHORES.md` | Reminders, phone push, sitter inbox and Pet Chores setup notes |
 
 ## Sitter inbox backend
 
 Supabase migration 0009 + Edge Function `pawfolio-sitter-inbox` for Sitter mode and "Send to a sitter". Setup, deploy steps and local tests: [SITTER_INBOX.md](SITTER_INBOX.md).
+
+## Pet Chores (v3.62.0, Pawfolio Complete)
+
+Household pet chores with a check-off link for each family member (no app, account or plan needed for them). Supabase migration 0014 + Edge Function `pawfolio-chore-share`. What it does, data, deploy steps and tests: [PET_CHORES.md](PET_CHORES.md).
 
 ## Shared devices and separate clients (Sitter mode, v3.42.1)
 
@@ -60,6 +65,7 @@ When making a change that the user should see:
 1. Bump `<meta name="app-version" content="X.X.X">` in `index.html`
 2. Update `"version"` and `"released"` in `version.json`
 3. Bump `CACHE_NAME` in `sw.js` (e.g. `pet-care-planner-241` → `pet-care-planner-242`) — this forces installed PWAs to flush their cache and pull the new files
-4. If the change is user-facing, also commit a parallel update to the `pet-care-planner-demo` repo
+4. Add any new files to `ASSETS` in `sw.js`
+5. If the change is user-facing, also commit a parallel update to the `pet-care-planner-demo` repo
 
 GitHub Pages auto-deploys from `main`. Live site updates ~1 minute after pushing.
