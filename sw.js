@@ -1,11 +1,14 @@
 // Only this app's own caches. Every CleartrackApps app shares cleartrackapps.com, so they all share one cache store.
 const isOwnCache = k => k.startsWith('pet-care-planner-') && !k.startsWith('pet-care-planner-demo');
-const CACHE_NAME = 'pet-care-planner-246';const ASSETS = [
+const CACHE_NAME = 'pet-care-planner-247';const ASSETS = [
   './',
   './index.html',
   './sitter.html',
   './doses.html',
   './doses.webmanifest',
+  './chores.html',
+  './chores.webmanifest',
+  './chores-core.js?v=3.62.0',
   './tailwind.css',
   './intake-crypto.js',
   './manifest.json',

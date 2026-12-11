@@ -1,0 +1,18 @@
+{
+  "id": "/pet-care-planner/chores.html",
+  "name": "Pawfolio — Pet chores",
+  "short_name": "Pet chores",
+  "description": "Pet chores shared with you from Pawfolio.",
+  "start_url": "./chores.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f6f7fb",
+  "theme_color": "#5B5BD6",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-192-maskable.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "./icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
