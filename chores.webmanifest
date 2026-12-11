@@ -1,8 +1,8 @@
 {
   "id": "/pet-care-planner/chores.html",
-  "name": "Pawfolio — Pet chores",
-  "short_name": "Pet chores",
-  "description": "Pet chores shared with you from Pawfolio.",
+  "name": "To-Do Today",
+  "short_name": "To-Do Today",
+  "description": "Your pet to-do list, shared with you from Pawfolio.",
   "start_url": "./chores.html",
   "scope": "./",
   "display": "standalone",

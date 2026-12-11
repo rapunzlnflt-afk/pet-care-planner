@@ -29,7 +29,7 @@ const origServe = Deno.serve;
     }
     if (path === "/__rpc") {
       const { user, fn, args } = await req.json();
-      if (!/^pawfolio_[a-z_]+$/.test(fn)) return out({ error: { message: "bad fn" } }, 400);
+      if (!/^pawfolio_[a-z0-9_]+$/.test(fn)) return out({ error: { message: "bad fn" } }, 400);
       const ks = Object.keys(args || {});
       try {
         const r = await asUser(user, `select public.${fn}(${ks.map((k, i) => `${k} => $${i + 1}`).join(", ")}) as v`,
@@ -39,4 +39,5 @@ const origServe = Deno.serve;
     }
     return h(req);
   });
-await import("../../functions/pawfolio-chore-share/index.ts");
+// FN_FILE picks which function to run (the legacy copy tests SQL-before-function).
+await import(Deno.env.get("FN_FILE") ?? "../../functions/pawfolio-chore-share/index.ts");

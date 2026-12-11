@@ -1,27 +1,42 @@
-/* Pawfolio — Pet Chores core (v3.62.0)
+/* Pawfolio — To-Do List core (v3.63.0; called Pet Chores in v3.62.0)
    Shared by the owner screen in index.html, the family link page (chores.html)
    and the demo. Keep this file byte-identical in pet-care-planner-demo.
+   File names, storage keys and server names keep the old "chores" wording so
+   existing links and data keep working.
 
    - Scheduling: every day at one or more times (each time is its own check-off),
      every N days, or once a week. Times are household-local (owner's time zone).
-   - Rendering: Today (Overdue / Due now / Later today / Done) and Activity
-     (who did what + this week's counts), with Done / Undo buttons.
+   - Rendering: Today (Overdue / Due now / Later today / Done) with Done, Skip
+     (with a reason) and Undo, and Activity: the last 7 days, day by day, each
+     due chore Done / Skipped / Missed, plus this week's counts.
    - mountOwner(): the owner's Today / Activity / Chores / Family screens.
-     Owner data lives on the phone (key pawfolioChores, in Save My Data backups);
+     Owner data lives on the phone (key pawfolioChores, in Save My Data backups,
+     last 7 days of check-offs);
      syncOwner() pushes chores + people to the server and pulls check-offs.
    - mountMember(): the family link page, check-off only.
    Nothing here touches localStorage directly; hosts pass load/save. */
 (function(){
   'use strict';
   var C = window.PawfolioChores = window.PawfolioChores || {};
-  C.version = '3.62.0';
+  C.version = '3.63.0';
   var COLORS = C.COLORS = ['#5B5BD6', '#d6457a', '#2f9e65', '#d9822b', '#3182ce', '#805ad5', '#319795', '#b7791f'];
   var ICONS = C.ICONS = ['🍽️', '💧', '🐾', '🧹', '🐕', '💊', '🛁', '🪥', '🛏️', '🐟', '🗑️', '✂️'];
   var DAYS = C.DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   var DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var UNDO_MS = 5 * 60 * 1000;     // family links: same window as dose undo
-  var HISTORY_DAYS = 7;            // what links see and what the owner pulls
-  var LOG_KEEP_DAYS = 120;         // owner's phone keeps this much history
+  var HISTORY_DAYS = 7;            // today + 6 days back: what links see, what the owner keeps
+  // Skip reasons. Codes are stored on the server (migration 0015); `short` is
+  // what history shows. "other" needs a typed note (up to NOTE_MAX).
+  var REASONS = C.REASONS = [
+    { code: 'weather', label: 'Bad weather', short: 'Bad weather' },
+    { code: 'sick', label: 'Pet not feeling well', short: 'Pet not feeling well' },
+    { code: 'vet', label: 'Vet\u2019s instructions', short: 'Vet\u2019s instructions' },
+    { code: 'away', label: 'Pet is away (boarding, groomer, vet)', short: 'Pet is away' },
+    { code: 'supplies', label: 'Ran out of food or supplies', short: 'Ran out of supplies' },
+    { code: 'not_needed', label: 'Not needed today', short: 'Not needed today' },
+    { code: 'other', label: 'Other', short: 'Other' }
+  ];
+  var NOTE_MAX = C.NOTE_MAX = 60;
 
   /* ---------------- utilities ---------------- */
   function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -70,6 +85,25 @@
       return Array.prototype.map.call(new Uint8Array(buf), function(b){ return ('0' + b.toString(16)).slice(-2); }).join('');
     });
   }
+  function reasonOf(code){ for(var i = 0; i < REASONS.length; i++) if(REASONS[i].code === code) return REASONS[i]; return null; }
+  // "Bad weather", or the typed note for Other.
+  function reasonText(d){
+    var r = reasonOf(d && d.reason);
+    if(d && d.note && (!r || r.code === 'other')) return d.note;
+    return r ? r.short : 'No reason given';
+  }
+  C.reasonText = reasonText;
+  // Family link heading, from the household's pets.
+  C.petHeading = function(pets){
+    pets = (pets || []).filter(Boolean);
+    if(!pets.length) return 'Today\u2019s to-do';
+    if(pets.length > 3) return 'For the fur-kids today';
+    return 'For ' + andList(pets) + ' today';
+  };
+  function alreadyMsg(e, tz){
+    if(e.status === 'skipped') return 'Already skipped by ' + (e.label || e.name || 'someone') + ' · ' + reasonText(e);
+    return 'Already done by ' + (e.label || e.name || 'someone') + (e.at ? ' at ' + fmtClock(e.at, tz) : '');
+  }
   C.util = { esc: esc, uid: uid, dayIn: dayIn, addDays: addDays, dayDiff: dayDiff, fmtHM: fmtHM, fmtClock: fmtClock, localTz: localTz, newToken: newToken, sha256Hex: sha256Hex, andList: andList };
 
   /* ---------------- scheduling ---------------- */
@@ -90,7 +124,8 @@
 
   // vm: { tz, today, nowMin, me, owner, pets[], people[{key,label,color,owner}],
   //       chores[{id,name,icon,pet,freq,slots,everyN,weekday,start,who}],
-  //       done[{id,chore,slot,day,by,label,at(ms),mine,canUndo}] }
+  //       done[{id,chore,slot,day,by,label,at(ms),mine,canUndo,status:'done'|'skipped',reason,note}] }
+  //       chores[].from: first day "Missed" may show (added / schedule changed)
   function tasks(vm){
     var out = [];
     vm.chores.forEach(function(c){
@@ -100,7 +135,7 @@
         var e = null;
         vm.done.forEach(function(d){ if(d.chore === c.id && d.slot === i && d.day === vm.today && !e) e = d; });
         var st;
-        if(e) st = 'done';
+        if(e) st = e.status === 'skipped' ? 'skipped' : 'done';
         else if(!s.time) st = 'due';
         else { var t = hmMin(s.time); st = vm.nowMin >= t + 60 ? 'late' : vm.nowMin >= t - 60 ? 'due' : 'later'; }
         out.push({ c: c, slot: i, s: s, e: e, state: st, sort: s.time ? hmMin(s.time) : -1 });
@@ -117,22 +152,27 @@
     if(!m) return '<span class="pfc-pill pfc-any">Anyone</span>';
     return '<span class="pfc-pill" style="background:' + m.color + '1f;color:' + m.color + '"><span class="pfc-dot" style="background:' + m.color + '">' + esc(m.label.charAt(0)) + '</span>' + esc(m.label) + '</span>';
   }
-  function lastDone(vm, id){ var best = null; vm.done.forEach(function(d){ if(d.chore === id && (!best || d.at > best.at)) best = d; }); return best; }
+  function lastDone(vm, id){ var best = null; vm.done.forEach(function(d){ if(d.chore === id && d.status !== 'skipped' && (!best || d.at > best.at)) best = d; }); return best; }
+  function doneText(e, tz, sep){
+    if(e.status === 'skipped') return 'Skipped by ' + esc(e.label || 'someone') + ' · ' + esc(reasonText(e)) + ' · ' + fmtClock(e.at, tz);
+    return 'Done by ' + esc(e.label || 'someone') + sep + fmtClock(e.at, tz);
+  }
   function row(vm, t, opt){
     var c = t.c, sub = [esc(c.pet || 'All pets')], status, btn = '';
     sub.push(t.s.time ? fmtHM(t.s.time) : esc(freqText(c)));
-    if(t.state === 'done'){
-      status = '✓ Done by ' + esc(t.e.label || 'someone') + ' at ' + fmtClock(t.e.at, vm.tz);
+    if(t.state === 'done' || t.state === 'skipped'){
+      status = (t.state === 'done' ? '✓ ' : '') + doneText(t.e, vm.tz, ' at ');
       if(t.e.canUndo) btn = '<button type="button" class="pfc-undo" data-pfc-undo="' + esc(t.e.id) + '">Undo</button>';
     } else {
       status = t.state === 'late' ? 'Overdue' : t.state === 'due' ? 'Due now' : 'Coming up at ' + fmtHM(t.s.time);
       if(!t.s.time){ var ld = lastDone(vm, c.id); if(ld){ var dd = dayDiff(ld.day, vm.today); status += ' · last done ' + (dd === 0 ? 'today' : dd === 1 ? 'yesterday' : dd + ' days ago'); } }
       var key = c.id + '|' + t.slot, busy = opt.busy && opt.busy[key];
-      btn = '<button type="button" class="pfc-done" data-pfc-done="' + esc(key) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? '…' : 'Done') + '</button>';
+      btn = '<div class="pfc-btns"><button type="button" class="pfc-done" data-pfc-done="' + esc(key) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? '…' : 'Done') + '</button>' +
+        '<button type="button" class="pfc-skip" data-pfc-skip="' + esc(key) + '"' + (busy ? ' disabled' : '') + '>Skip</button></div>';
     }
     return '<div class="pfc-row is-' + t.state + '"><div class="pfc-ico" aria-hidden="true">' + esc(c.icon || '🐾') + '</div>' +
       '<div class="pfc-body"><div class="pfc-name">' + esc(c.name) + (t.s.label ? ' <span class="pfc-slot">· ' + esc(t.s.label) + '</span>' : '') + '</div>' +
-      '<div class="pfc-sub">' + sub.join(' · ') + (t.state === 'done' ? '' : ' ' + chip(vm, c.who)) + '</div>' +
+      '<div class="pfc-sub">' + sub.join(' · ') + (t.state === 'done' || t.state === 'skipped' ? '' : ' ' + chip(vm, c.who)) + '</div>' +
       '<div class="pfc-status">' + status + '</div></div>' + btn + '</div>';
   }
   function section(title, meta, body){ return '<div class="pfc-sec"><h3>' + esc(title) + '</h3>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</div>' + body; }
@@ -142,40 +182,96 @@
     var late = all.filter(function(t){ return t.state === 'late'; });
     var due = all.filter(function(t){ return t.state === 'due'; });
     var later = all.filter(function(t){ return t.state === 'later'; });
-    var done = all.filter(function(t){ return t.state === 'done'; }).sort(function(a, b){ return b.e.at - a.e.at; });
+    var done = all.filter(function(t){ return t.state === 'done' || t.state === 'skipped'; }).sort(function(a, b){ return b.e.at - a.e.at; });
+    var nSkip = done.filter(function(t){ return t.state === 'skipped'; }).length;
     var r = function(t){ return row(vm, t, opt); };
     var h = '<div class="pfc-sum"><div class="pfc-late"><b>' + late.length + '</b><span>Overdue</span></div>' +
       '<div><b>' + (late.length + due.length + later.length) + '</b><span>Still to do</span></div>' +
-      '<div class="pfc-ok"><b>' + done.length + '</b><span>Done today</span></div></div>';
-    if(!all.length) return h + '<div class="pfc-empty">' + (vm.chores.length ? 'No chores are scheduled for today.' : (opt.emptyHtml || 'No chores yet.')) + '</div>';
+      '<div class="pfc-ok"><b>' + (done.length - nSkip) + '</b><span>Done today</span>' + (nSkip ? '<span class="pfc-sumx">' + nSkip + ' skipped</span>' : '') + '</div></div>';
+    if(!all.length) return h + '<div class="pfc-empty">' + (vm.chores.length ? 'Nothing is scheduled for today.' : (opt.emptyHtml || 'No chores yet.')) + '</div>';
     if(late.length) h += section('Overdue', '', '<div class="pfc-list">' + late.map(r).join('') + '</div>');
     h += section('Due now', '', due.length ? '<div class="pfc-list">' + due.map(r).join('') + '</div>' : '<div class="pfc-empty">' + (late.length ? 'Nothing else due right now.' : 'All caught up for now. Nice work.') + '</div>');
     h += section('Later today', '', later.length ? '<div class="pfc-list">' + later.map(r).join('') + '</div>' : '<div class="pfc-empty">Nothing else scheduled today.</div>');
     var shown = opt.allDone ? done : done.slice(0, 3);
-    h += section('Done', done.length ? done.length + ' of ' + all.length : '',
+    h += section(nSkip ? 'Done & skipped' : 'Done', done.length ? done.length + ' of ' + all.length : '',
       (done.length ? '<div class="pfc-list">' + shown.map(r).join('') + '</div>' : '<div class="pfc-empty">Nothing checked off yet today.</div>') +
       (done.length > 3 ? '<button type="button" class="pfc-more" data-pfc-toggle="allDone">' + (opt.allDone ? 'Show less' : 'Show all ' + done.length) + '</button>' : ''));
     return h;
   }
+
+  // First day a chore can show "Missed": when it was added or its schedule last
+  // changed. Without that (older data), its first check-off in view, else today.
+  function fromDay(vm, c){
+    if(c.from && /^\d{4}-\d{2}-\d{2}$/.test(c.from)) return c.from;
+    var f = vm.today; vm.done.forEach(function(d){ if(d.chore === c.id && d.day < f) f = d.day; });
+    return f;
+  }
+  // Every check-off that was due on a day, or was made that day: [{c, slot, s, e, state}]
+  // state: done | skipped | missed (past days) | late | due | later (today).
+  function dayItems(vm, day){
+    var out = [], isToday = day === vm.today;
+    vm.chores.forEach(function(c){
+      var idx = {}, due = day >= fromDay(vm, c) && isDue(c, day);
+      if(due) (c.freq === 'daily' ? c.slots : [0]).forEach(function(_, i){ idx[i] = true; });
+      vm.done.forEach(function(d){ if(d.chore === c.id && d.day === day) idx[d.slot] = true; });
+      Object.keys(idx).forEach(function(k){
+        var i = +k, s = (c.freq === 'daily' ? c.slots[i] : null) || { label: '', time: null }, e = null;
+        vm.done.forEach(function(d){ if(d.chore === c.id && d.slot === i && d.day === day && !e) e = d; });
+        var st;
+        if(e) st = e.status === 'skipped' ? 'skipped' : 'done';
+        else if(!isToday) st = 'missed';
+        else if(!s.time) st = 'due';
+        else { var tm = hmMin(s.time); st = vm.nowMin >= tm + 60 ? 'late' : vm.nowMin >= tm - 60 ? 'due' : 'later'; }
+        out.push({ c: c, slot: i, s: s, e: e, state: st, sort: s.time ? hmMin(s.time) : -1 });
+      });
+    });
+    return out.sort(function(a, b){ return a.sort - b.sort || (a.c.name < b.c.name ? -1 : 1); });
+  }
+  C.dayItems = dayItems;
+  var STATE_TEXT = { missed: 'Missed', late: 'Overdue', due: 'Due now' };
   function renderActivity(vm, opt){
     opt = opt || {};
-    var since = addDays(vm.today, -6), counts = {}, max = 1;
+    var since = addDays(vm.today, -(HISTORY_DAYS - 1)), counts = {}, max = 1, skips = {}, nSkip = 0, nMissed = 0;
     vm.people.forEach(function(p){ counts[p.key] = 0; });
-    vm.done.forEach(function(d){ if(d.day >= since && counts[d.by] != null){ counts[d.by]++; if(counts[d.by] > max) max = counts[d.by]; } });
-    var h = section('This week', 'Chores done', '<div class="pfc-card pfc-tally">' + vm.people.map(function(p){
+    var days = []; for(var i = 0; i < HISTORY_DAYS; i++) days.push(addDays(vm.today, -i));
+    var perDay = days.map(function(day){ return dayItems(vm, day); });
+    perDay.forEach(function(list){ list.forEach(function(t){
+      if(t.state === 'done' && counts[t.e.by] != null){ counts[t.e.by]++; if(counts[t.e.by] > max) max = counts[t.e.by]; }
+      if(t.state === 'skipped'){ nSkip++; var k = reasonText(t.e); if(t.e.reason === 'other') k = 'Other'; skips[k] = (skips[k] || 0) + 1; }
+      if(t.state === 'missed') nMissed++;
+    }); });
+    var sk = Object.keys(skips).sort(function(a, b){ return skips[b] - skips[a]; });
+    var h = section('This week', 'Done, last 7 days', '<div class="pfc-card pfc-tally">' + vm.people.map(function(p){
       return '<div class="pfc-trow"><span class="pfc-tn">' + esc(p.label) + '</span><span class="pfc-bar"><i style="width:' + Math.round(counts[p.key] / max * 100) + '%;background:' + p.color + '"></i></span><span class="pfc-tc">' + counts[p.key] + '</span></div>';
-    }).join('') + '</div>');
-    var byId = {}; vm.chores.forEach(function(c){ byId[c.id] = c; });
-    var items = vm.done.filter(function(d){ return byId[d.chore]; }).sort(function(a, b){ return b.at - a.at; });
-    var shown = items.slice(0, opt.allFeed ? 300 : 15), last = '', f = '';
-    shown.forEach(function(d){
-      var c = byId[d.chore], m = person(vm, d.by), color = m ? m.color : '#94a3b8';
-      if(d.day !== last){ last = d.day; f += '<div class="pfc-fday">' + esc(dayLabel(d.day, vm.today)) + '</div>'; }
-      var sl = c.freq === 'daily' && c.slots[d.slot] && c.slots[d.slot].label ? ' (' + esc(c.slots[d.slot].label.toLowerCase()) + ')' : '';
-      f += '<div class="pfc-item"><span class="pfc-av" style="background:' + color + '">' + esc((d.label || '?').charAt(0)) + '</span><div><strong>' + esc(d.label || 'Someone') + '</strong> · ' + esc(c.icon || '') + ' ' + esc(c.name) + sl + '</div><span class="pfc-when">' + fmtClock(d.at, vm.tz) + '</span></div>';
+    }).join('') +
+      (nSkip || nMissed ? '<div class="pfc-wk">' +
+        (nSkip ? '<div><b>' + nSkip + ' skipped</b> · ' + sk.map(function(k){ return esc(k) + ' ' + skips[k]; }).join(' · ') + '</div>' : '') +
+        (nMissed ? '<div class="pfc-wk-miss"><b>' + nMissed + ' missed</b></div>' : '') + '</div>' : '') + '</div>');
+    var f = '';
+    days.forEach(function(day, di){
+      var list = perDay[di];
+      if(day < since) return;
+      var nd = 0, ns = 0, nm = 0, left = 0;
+      list.forEach(function(t){ if(t.state === 'done') nd++; else if(t.state === 'skipped') ns++; else if(t.state === 'missed') nm++; else left++; });
+      var key = 'd:' + day, open = (di === 0) !== !!opt[key];
+      var sum = list.length ? [nd + ' done'].concat(ns ? [ns + ' skipped'] : [], nm ? ['<span class="pfc-miss">' + nm + ' missed</span>'] : [], left ? [left + ' to go'] : []).join(' · ') : 'Nothing due';
+      f += '<div class="pfc-day' + (open ? ' is-open' : '') + '"><button type="button" class="pfc-dhead" data-pfc-toggle="' + key + '" aria-expanded="' + open + '"><span class="pfc-dname">' + esc(dayLabel(day, vm.today)) + '</span>' +
+        '<span class="pfc-dsum">' + sum + '</span><span class="pfc-chev" aria-hidden="true">' + (open ? '▾' : '▸') + '</span></button>';
+      if(open){
+        // Today: only what's happened (and overdue); the rest is on the Today tab.
+        var rest = 0;
+        if(day === vm.today) list = list.filter(function(t){ if(t.state === 'due' || t.state === 'later'){ rest++; return false; } return true; });
+        f += list.length || rest ? '<div class="pfc-dlist">' + list.map(function(t){
+          var c = t.c, st, dot = '';
+          if(t.e){ var m = person(vm, t.e.by); dot = '<span class="pfc-dot" style="background:' + (m ? m.color : '#94a3b8') + '">' + esc((t.e.label || '?').charAt(0)) + '</span>'; st = doneText(t.e, vm.tz, ' · '); }
+          else st = STATE_TEXT[t.state] || ('Later · ' + fmtHM(t.s.time));
+          return '<div class="pfc-ai is-' + t.state + '"><span class="pfc-aico" aria-hidden="true">' + esc(c.icon || '🐾') + '</span><div class="pfc-abody"><div class="pfc-aname">' + esc(c.name) + (t.s.label ? ' <span class="pfc-slot">· ' + esc(t.s.label) + '</span>' : '') + '</div>' +
+            '<div class="pfc-ast">' + dot + st + '</div></div></div>';
+        }).join('') + (rest ? '<div class="pfc-ai pfc-anone">' + rest + ' more still to do today.</div>' : '') + '</div>' : '<div class="pfc-dlist"><div class="pfc-ai pfc-anone">Nothing was due.</div></div>';
+      }
+      f += '</div>';
     });
-    if(items.length > 15) f += '<button type="button" class="pfc-more" data-pfc-toggle="allFeed">' + (opt.allFeed ? 'Show less' : 'Show older activity') + '</button>';
-    h += section('Who did what', opt.feedMeta || '', '<div class="pfc-card pfc-feed">' + (f || '<div class="pfc-empty pfc-flat">No chores checked off yet.</div>') + '</div>');
+    h += section('Day by day', opt.feedMeta || '', '<div class="pfc-card pfc-days">' + f + '</div>');
     return h;
   }
   C.renderToday = renderToday;
@@ -200,6 +296,7 @@
     '.pfc-sum>div{padding:9px 11px}',
     '.pfc-sum b{display:block;font-size:1.3rem;line-height:1.15}',
     '.pfc-sum span{font-size:.78rem;color:var(--pfc-muted)}',
+    '.pfc-sum .pfc-sumx{display:block;font-size:.74rem}',
     '.pfc-sum .pfc-late b{color:var(--pfc-bad)} .pfc-sum .pfc-ok b{color:var(--pfc-ok)}',
     '.pfc-list{display:flex;flex-direction:column;gap:8px}',
     '.pfc-row{display:flex;align-items:center;gap:11px;padding:11px}',
@@ -218,6 +315,33 @@
     '.pfc-dot{width:16px;height:16px;border-radius:50%;display:inline-grid;place-items:center;color:#fff;font-size:.6rem;font-weight:700}',
     '.pfc-done{flex:none;border:0;border-radius:10px;padding:10px 14px;min-width:74px;background:var(--pfc-accent);color:#fff;font-weight:700;font-size:.95rem}',
     '.pfc-done:disabled{opacity:.6}',
+    '.pfc-btns{flex:none;display:flex;flex-direction:column;gap:5px}',
+    '.pfc-skip{border:1px solid var(--pfc-border);background:var(--pfc-card);color:var(--pfc-muted);border-radius:9px;padding:5px 10px;font-weight:600;font-size:.8rem}',
+    '.pfc-skip:disabled{opacity:.6}',
+    '.pfc-row.is-skipped .pfc-ico{background:var(--pfc-chip)} .pfc-row.is-skipped .pfc-status{color:var(--pfc-muted)}',
+    '.pfc-wk{border-top:1px solid var(--pfc-border);margin-top:8px;padding-top:8px;font-size:.84rem;color:var(--pfc-muted);display:flex;flex-direction:column;gap:3px}',
+    '.pfc-wk b{color:var(--pfc-text)} .pfc-wk-miss b,.pfc-miss{color:var(--pfc-bad)}',
+    '.pfc-days{overflow:hidden}',
+    '.pfc-day{border-bottom:1px solid var(--pfc-border)} .pfc-day:last-child{border-bottom:0}',
+    '.pfc-dhead{display:flex;align-items:center;gap:8px;width:100%;background:none;border:0;padding:11px 12px;text-align:left;color:var(--pfc-text);font-size:inherit}',
+    '.pfc-dname{font-weight:700;font-size:.93rem;flex:none}',
+    '.pfc-dsum{flex:1;text-align:right;font-size:.8rem;color:var(--pfc-muted)}',
+    '.pfc-dhead .pfc-chev{color:var(--pfc-muted);width:12px;text-align:center}',
+    '.pfc-dlist{padding:0 12px 6px}',
+    '.pfc-ai{display:flex;gap:9px;padding:7px 0;border-top:1px solid var(--pfc-border);align-items:flex-start}',
+    '.pfc-aico{flex:none;width:26px;height:26px;border-radius:7px;display:grid;place-items:center;font-size:.85rem;background:var(--pfc-soft)}',
+    '.pfc-abody{flex:1;min-width:0}',
+    '.pfc-aname{font-weight:600;font-size:.88rem;overflow-wrap:anywhere}',
+    '.pfc-ast{font-size:.8rem;color:var(--pfc-muted);margin-top:1px}',
+    '.pfc-ast .pfc-dot{width:15px;height:15px;margin-right:5px;vertical-align:-3px}',
+    '.pfc-ai.is-done .pfc-ast{color:var(--pfc-ok)} .pfc-ai.is-missed .pfc-ast,.pfc-ai.is-late .pfc-ast{color:var(--pfc-bad);font-weight:600} .pfc-ai.is-due .pfc-ast{color:var(--pfc-warn);font-weight:600}',
+    '.pfc-ai.is-skipped .pfc-aico{background:var(--pfc-chip)}',
+    '.pfc-anone{color:var(--pfc-muted);font-size:.86rem}',
+    '.pfc-reasons{display:flex;flex-direction:column;gap:6px;margin-top:10px}',
+    '.pfc-reasons button{text-align:left;border:1.5px solid var(--pfc-border);background:var(--pfc-card);border-radius:10px;padding:10px 12px;font-weight:600;font-size:.93rem;color:var(--pfc-text)}',
+    '.pfc-reasons button[aria-checked="true"]{border-color:var(--pfc-accent);background:var(--pfc-soft);color:var(--pfc-link)}',
+    '.pfc-count{text-align:right;font-size:.78rem;color:var(--pfc-muted);margin-top:3px}',
+    '.pfc-btn:disabled{opacity:.5}',
     '.pfc-undo{flex:none;border:1px solid var(--pfc-border);background:var(--pfc-card);color:var(--pfc-muted);border-radius:10px;padding:8px 12px;font-weight:600;font-size:.86rem}',
     '.pfc-empty{padding:16px;text-align:center;color:var(--pfc-muted);font-size:.92rem}',
     '.pfc-flat{border:0;box-shadow:none}',
@@ -289,6 +413,46 @@
     var s = document.createElement('style'); s.id = 'pfc-css'; s.textContent = CSS; document.head.appendChild(s);
   };
 
+  /* ---- bottom sheets (shared by owner and family link) ---- */
+  var sheetEl = null;
+  function closeSheet(){ if(sheetEl){ sheetEl.remove(); sheetEl = null; document.documentElement.style.overflow = ''; } }
+  function openSheet(html){
+    closeSheet();
+    var bg = sheetEl = document.createElement('div'); bg.className = 'pfc pfc-sheetbg';
+    bg.innerHTML = '<div class="pfc-sheet" role="dialog" aria-modal="true">' + html + '</div>';
+    bg.addEventListener('click', function(e){ if(e.target === bg) closeSheet(); });
+    document.body.appendChild(bg); document.documentElement.style.overflow = 'hidden';
+    return bg;
+  }
+  // Skip sheet: pick a reason (Other needs a short note). done(reason, note|null).
+  function skipSheet(title, done){
+    var pick = null;
+    var s = openSheet('<h3>Skip ' + esc(title) + '?</h3><p class="pfc-help" style="margin:0">Pick a reason. Everyone will see it in Today and Activity.</p>' +
+      '<div class="pfc-reasons" role="radiogroup" aria-label="Reason">' + REASONS.map(function(r){ return '<button type="button" role="radio" aria-checked="false" data-r="' + r.code + '">' + esc(r.label) + '</button>'; }).join('') + '</div>' +
+      '<div data-other hidden><label class="pfc-f" for="pfc-snote">What happened?</label><input type="text" id="pfc-snote" maxlength="' + NOTE_MAX + '" placeholder="A few words" autocomplete="off"><div class="pfc-count"><span data-n>0</span>/' + NOTE_MAX + '</div></div>' +
+      '<div class="pfc-err" data-err hidden></div>' +
+      '<div class="pfc-actions"><button type="button" class="pfc-btn2" data-x>Cancel</button><button type="button" class="pfc-btn" data-ok disabled>Skip</button></div>');
+    var q = function(sel){ return s.querySelector(sel); }, note = q('#pfc-snote');
+    function valid(){ return pick && (pick !== 'other' || note.value.trim().length > 0); }
+    function upd(){ q('[data-n]').textContent = note.value.length; q('[data-ok]').disabled = !valid(); if(valid()) q('[data-err]').hidden = true; }
+    q('.pfc-reasons').onclick = function(e){
+      var b = e.target.closest('[data-r]'); if(!b) return; pick = b.getAttribute('data-r');
+      Array.prototype.forEach.call(s.querySelectorAll('[data-r]'), function(x){ x.setAttribute('aria-checked', x === b ? 'true' : 'false'); });
+      q('[data-other]').hidden = pick !== 'other'; if(pick === 'other') note.focus();
+      upd();
+    };
+    note.oninput = upd;
+    q('[data-x]').onclick = closeSheet;
+    q('[data-ok]').onclick = function(){
+      var n = note.value.trim().slice(0, NOTE_MAX);
+      if(!valid()){ var er = q('[data-err]'); er.hidden = false; er.textContent = pick ? 'Add a few words about why.' : 'Pick a reason.'; return; }
+      closeSheet(); done(pick, pick === 'other' ? n : null);
+    };
+    return s;
+  }
+  C.skipSheet = skipSheet;
+  function slotTitle(c, slot){ var s = c && c.freq === 'daily' && c.slots && c.slots[slot]; return (c ? c.name : 'this chore') + (s && s.label ? ' · ' + s.label : ''); }
+
   var toastTimer = null;
   function toast(msg, undoFn){
     var t = document.getElementById('pfc-toast');
@@ -303,6 +467,7 @@
   /* =====================================================================
      Family link page (check-off only)
      api: { load() -> Promise<server state>, done(choreId, slot) -> Promise<{result,state}>,
+            skip(choreId, slot, reason, note) -> Promise<{result,state}>,
             undo(doneId) -> Promise<{result,state}> }  — errors: {code:'link_off'|'link_inactive'|...}
      ===================================================================== */
   function vmFromServer(st){
@@ -311,8 +476,8 @@
     return {
       tz: tz, today: st.today || dayIn(tz), nowMin: partsIn(tz, Date.now()).min, me: st.me && st.me.key,
       owner: st.owner, pets: st.pets || [], people: people,
-      chores: (st.chores || []).map(function(c){ return { id: c.id, name: c.name, icon: c.icon, pet: c.pet, freq: c.freq, slots: c.slots || [], everyN: c.every_n, weekday: c.weekday, start: c.start_on, who: c.who }; }),
-      done: (st.done || []).map(function(d){ return { id: d.id, chore: d.chore_id, slot: d.slot, day: d.day, by: d.by, label: d.label, at: new Date(d.at).getTime(), mine: !!d.mine, canUndo: !!d.can_undo }; })
+      chores: (st.chores || []).map(function(c){ return { id: c.id, name: c.name, icon: c.icon, pet: c.pet, freq: c.freq, slots: c.slots || [], everyN: c.every_n, weekday: c.weekday, start: c.start_on, who: c.who, from: c.track_from || null }; }),
+      done: (st.done || []).map(function(d){ return { id: d.id, chore: d.chore_id, slot: d.slot, day: d.day, by: d.by, label: d.label, at: new Date(d.at).getTime(), mine: !!d.mine, canUndo: !!d.can_undo, status: d.status === 'skipped' ? 'skipped' : 'done', reason: d.reason || null, note: d.note || null }; })
     };
   }
   C.vmFromServer = vmFromServer;
@@ -355,14 +520,32 @@
           delete opt.busy[key]; st = r.state; render();
           var res = r.result || {};
           if(res.outcome === 'done'){ var c = st.chores.filter(function(x){ return x.id === p[0]; })[0]; toast((c ? c.name : 'Chore') + ' marked done', function(){ undo(res.done_id); }); }
-          else if(res.outcome === 'already') toast('Already done by ' + (res.label || 'someone') + (res.at ? ' at ' + fmtClock(new Date(res.at).getTime(), st.timezone) : ''));
-          else if(res.outcome === 'not_due') toast('That chore isn\u2019t due today.');
+          else outcomeToast(res);
         }, function(err){ delete opt.busy[key]; render(); fail(err); });
+        return;
+      }
+      var sk = e.target.closest('[data-pfc-skip]');
+      if(sk){
+        var skey = sk.getAttribute('data-pfc-skip'); if(opt.busy[skey]) return;
+        var sp = skey.split('|'), ch = st.chores.filter(function(x){ return x.id === sp[0]; })[0];
+        skipSheet(slotTitle(ch, +sp[1]), function(reason, note){
+          opt.busy[skey] = true; render();
+          api.skip(sp[0], +sp[1], reason, note).then(function(r){
+            delete opt.busy[skey]; st = r.state; render();
+            var res = r.result || {};
+            if(res.outcome === 'done') toast((ch ? ch.name : 'Chore') + ' skipped · ' + reasonText({ reason: reason, note: note }), function(){ undo(res.done_id); });
+            else outcomeToast(res);
+          }, function(err){ delete opt.busy[skey]; render(); if(err && err.code === 'bad_reason') toast('Pick a reason to skip.'); else fail(err); });
+        });
         return;
       }
       var u = e.target.closest('[data-pfc-undo]'); if(u){ undo(u.getAttribute('data-pfc-undo')); return; }
       var tg = e.target.closest('[data-pfc-toggle]'); if(tg){ var k = tg.getAttribute('data-pfc-toggle'); opt[k] = !opt[k]; render(); }
     });
+    function outcomeToast(res){
+      if(res.outcome === 'already') toast(alreadyMsg({ status: res.status, reason: res.reason, note: res.note, label: res.label, at: res.at ? new Date(res.at).getTime() : null }, st.timezone));
+      else if(res.outcome === 'not_due') toast('That chore isn\u2019t due today.');
+    }
     function undo(id){
       if(!id) return;
       api.undo(id).then(function(r){
@@ -394,23 +577,29 @@
       return {
         owner: vm.owner, pets: vm.pets, timezone: vm.tz, today: vm.today, me: { key: p.id, label: p.name },
         people: vm.people.map(function(x){ return { key: x.key, label: x.label, color: x.color, owner: x.owner }; }),
-        chores: vm.chores.map(function(c){ return { id: c.id, name: c.name, icon: c.icon, pet: c.pet, freq: c.freq, slots: c.slots, every_n: c.everyN, weekday: c.weekday, start_on: c.start, who: c.who }; }),
-        done: S.log.map(function(e){ var mine = e.by === personId; return { id: e.id, chore_id: e.choreId, slot: e.slot, day: e.day, by: e.by, label: e.name, at: new Date(e.at).toISOString(), mine: mine, can_undo: mine && now - e.at < UNDO_MS }; })
+        chores: vm.chores.map(function(c){ return { id: c.id, name: c.name, icon: c.icon, pet: c.pet, freq: c.freq, slots: c.slots, every_n: c.everyN, weekday: c.weekday, start_on: c.start, who: c.who, track_from: c.from || null }; }),
+        done: S.log.map(function(e){ var mine = e.by === personId; return { id: e.id, chore_id: e.choreId, slot: e.slot, day: e.day, by: e.by, label: e.name, at: new Date(e.at).toISOString(), mine: mine, can_undo: mine && now - e.at < UNDO_MS, status: e.status || 'done', reason: e.reason || null, note: e.note || null }; })
       };
     }
     function wrap(fn){ return new Promise(function(res, rej){ setTimeout(function(){ var bad = check(); if(bad) return rej(bad); var r = fn(); ctx.refresh(); res(r); }, 120); }); }
+    function mark(id, slot, status, reason, note){
+      return wrap(function(){
+        var c = S.chores.filter(function(x){ return x.id === id; })[0], today = dayIn(ctx.tz), p = person();
+        if(!c || !isDue(c, today) || (c.freq === 'daily' && !c.slots[slot]) || (c.freq !== 'daily' && slot !== 0)) return { result: { outcome: 'not_due' }, state: state() };
+        var e = S.log.filter(function(x){ return x.choreId === id && x.slot === slot && x.day === today; })[0];
+        if(e) return { result: { outcome: 'already', label: e.name, at: new Date(e.at).toISOString(), status: e.status || 'done', reason: e.reason || null, note: e.note || null }, state: state() };
+        var n = { id: 'd' + uid(), choreId: id, slot: slot, day: today, by: p.id, name: p.name, at: Date.now() };
+        if(status === 'skipped'){ n.status = 'skipped'; n.reason = reason; if(note) n.note = note; }
+        S.log.push(n);
+        return { result: { outcome: 'done', done_id: n.id, status: status }, state: state() };
+      });
+    }
     return {
       load: function(){ return wrap(state); },
-      done: function(id, slot){
-        return wrap(function(){
-          var c = S.chores.filter(function(x){ return x.id === id; })[0], today = dayIn(ctx.tz), p = person();
-          if(!c || !isDue(c, today) || (c.freq === 'daily' && !c.slots[slot]) || (c.freq !== 'daily' && slot !== 0)) return { result: { outcome: 'not_due' }, state: state() };
-          var e = S.log.filter(function(x){ return x.choreId === id && x.slot === slot && x.day === today; })[0];
-          if(e) return { result: { outcome: 'already', label: e.name, at: new Date(e.at).toISOString() }, state: state() };
-          var n = { id: 'd' + uid(), choreId: id, slot: slot, day: today, by: p.id, name: p.name, at: Date.now() };
-          S.log.push(n);
-          return { result: { outcome: 'done', done_id: n.id }, state: state() };
-        });
+      done: function(id, slot){ return mark(id, slot, 'done'); },
+      skip: function(id, slot, reason, note){
+        if(!reasonOf(reason) || (reason === 'other' && !(note || '').trim()) || (note || '').length > NOTE_MAX) return Promise.reject({ code: 'bad_reason' });
+        return mark(id, slot, 'skipped', reason, reason === 'other' ? note.trim() : null);
       },
       undo: function(doneId){
         return wrap(function(){
@@ -427,8 +616,11 @@
   /* =====================================================================
      Owner side
      S = { v:1, people:[{id,name,color,owner,link:{status:'none'|'on'|'off',hash,synced},lastSeen}],
-           chores:[{id,name,icon,petId:'all'|id,petName,freq,slots,everyN,weekday,start,who:'any'|id}],
-           log:[{id,srv,choreId,slot,day,by,name,at,pending}], undo:[srv ids], shared, rev, syncedRev, lastSync }
+           chores:[{id,name,icon,petId:'all'|id,petName,freq,slots,everyN,weekday,start,who:'any'|id,trackFrom}],
+           log:[{id,srv,choreId,slot,day,by,name,at,pending,status?:'skipped',reason?,note?}] (last 7 days),
+           undo:[srv ids], shared, rev, syncedRev, lastSync }
+     trackFrom: the day a chore was added or its schedule last changed, so
+     Activity never calls earlier days "Missed".
      ===================================================================== */
   function fresh(ownerName){
     return { v: 1, people: [{ id: 'p' + uid(), name: ownerName || 'Me', color: COLORS[0], owner: true, link: { status: 'none' } }], chores: [], log: [], undo: [], shared: false, rev: 1, syncedRev: 0, lastSync: null };
@@ -441,6 +633,14 @@
     S.people.forEach(function(p){ if(!p.link) p.link = { status: 'none' }; });
     if(!S.people.some(function(p){ return p.owner; })) S.people.unshift(fresh(ownerName).people[0]);
     if(!S.rev) S.rev = 1;
+    var today = dayIn(localTz());
+    S.log = S.log.filter(function(e){ return e && e.day >= addDays(today, -(HISTORY_DAYS - 1)); });
+    // Chores from v3.62.0 have no trackFrom: use their earliest check-off, else today.
+    S.chores.forEach(function(c){
+      if(c.trackFrom) return;
+      var f = today; S.log.forEach(function(e){ if(e.choreId === c.id && e.day < f) f = e.day; });
+      c.trackFrom = f;
+    });
     return S;
   }
   C.normalizeOwner = normalize;
@@ -456,8 +656,8 @@
       tz: tz, today: today, nowMin: partsIn(tz, now).min, me: o.id, owner: o.name,
       pets: pets.map(function(p){ return p.name; }),
       people: S.people.map(function(p){ return { key: p.id, label: p.name, color: p.color, owner: !!p.owner }; }),
-      chores: S.chores.map(function(c){ return { id: c.id, name: c.name, icon: c.icon, pet: petLabel(c, pets), freq: c.freq, slots: c.slots || [], everyN: c.everyN, weekday: c.weekday, start: c.start, who: c.who === 'any' ? null : c.who }; }),
-      done: S.log.map(function(e){ var mine = e.by === o.id; return { id: e.id, chore: e.choreId, slot: e.slot, day: e.day, by: e.by, label: e.name, at: e.at, mine: mine, canUndo: mine && e.day === today }; })
+      chores: S.chores.map(function(c){ return { id: c.id, name: c.name, icon: c.icon, pet: petLabel(c, pets), freq: c.freq, slots: c.slots || [], everyN: c.everyN, weekday: c.weekday, start: c.start, who: c.who === 'any' ? null : c.who, from: c.trackFrom || null }; }),
+      done: S.log.map(function(e){ var mine = e.by === o.id; return { id: e.id, chore: e.choreId, slot: e.slot, day: e.day, by: e.by, label: e.name, at: e.at, mine: mine, canUndo: mine && e.day === today, status: e.status === 'skipped' ? 'skipped' : 'done', reason: e.reason || null, note: e.note || null }; })
     };
   }
   C.ownerVm = ownerVm;
@@ -474,12 +674,16 @@
       }),
       p_chores: S.chores.map(function(c){
         return { id: c.id, name: c.name, icon: c.icon, pet: petLabel(c, pets), freq: c.freq,
-          slots: c.freq === 'daily' ? c.slots : [], everyN: c.everyN, weekday: c.weekday, start: c.start, who: c.who };
+          slots: c.freq === 'daily' ? c.slots : [], everyN: c.everyN, weekday: c.weekday, start: c.start, who: c.who, trackFrom: c.trackFrom || null };
       })
     };
   }
   C.syncPayload = syncPayload;
 
+  function setStatus(e, d){
+    if(d.status === 'skipped'){ e.status = 'skipped'; e.reason = d.reason || null; if(d.note) e.note = d.note; else delete e.note; }
+    else { delete e.status; delete e.reason; delete e.note; }
+  }
   // Merge server check-offs (last HISTORY_DAYS) into the phone's log.
   function applyPull(S, pull, since){
     var srv = {}; (pull.done || []).forEach(function(d){ srv[d.id] = d; });
@@ -488,13 +692,14 @@
       if(!e.srv) return true;
       if(e.day < since) return true;
       var d = srv[e.srv]; if(!d) return false;     // undone on a link, or chore deleted
-      e.by = d.by; e.name = d.label; e.at = new Date(d.at).getTime(); have[e.srv] = true; return true;
+      e.by = d.by; e.name = d.label; e.at = new Date(d.at).getTime(); setStatus(e, d); have[e.srv] = true; return true;
     });
     (pull.done || []).forEach(function(d){
       if(have[d.id]) return;
       // a not-yet-uploaded tap for the same check-off loses to the server's copy
       S.log = S.log.filter(function(e){ return !(e.choreId === d.chore && e.slot === d.slot && e.day === d.day && !e.srv); });
-      S.log.push({ id: 's' + d.id.slice(0, 12), srv: d.id, choreId: d.chore, slot: d.slot, day: d.day, by: d.by, name: d.label, at: new Date(d.at).getTime() });
+      var n = { id: 's' + d.id.slice(0, 12), srv: d.id, choreId: d.chore, slot: d.slot, day: d.day, by: d.by, name: d.label, at: new Date(d.at).getTime() };
+      setStatus(n, d); S.log.push(n);
     });
     (pull.people || []).forEach(function(x){ S.people.forEach(function(p){ if(p.id === x.id) p.lastSeen = x.last_seen_at || null; }); });
   }
@@ -503,8 +708,10 @@
   // rpc(fn, args) -> Promise<data> (throws on error). Order: definitions, queued
   // undos, pending taps, then pull. Returns S (mutated).
   C.syncOwner = function(S, pets, tz, rpc){
-    var today = dayIn(tz), since = addDays(today, -HISTORY_DAYS), rev = S.rev;
-    var p = Promise.resolve();
+    var today = dayIn(tz), since = addDays(today, -(HISTORY_DAYS - 1)), rev = S.rev;
+    var p = Promise.resolve(), v1 = false;
+    // Migration 0015 adds the *_v2 / mark functions; until it's applied fall back to 0014's.
+    function missing(err){ return err && (err.code === 'PGRST202' || err.code === '42883' || /could not find the function|does not exist/i.test(err.message || '')); }
     if(S.syncedRev !== rev){
       p = p.then(function(){ return rpc('pawfolio_chores_sync', syncPayload(S, pets, tz)); }).then(function(){
         S.people.forEach(function(x){ if(x.link && x.link.status === 'on') x.link.synced = true; });
@@ -522,17 +729,23 @@
       return pend.reduce(function(acc, e){
         return acc.then(function(){
           if(e.day < since){ e.pending = false; return; }
-          return rpc('pawfolio_chore_done_owner', { p_chore: e.choreId, p_slot: e.slot, p_day: e.day, p_done_at: new Date(e.at).toISOString() }).then(function(r){
+          var at = new Date(e.at).toISOString(), skip = e.status === 'skipped';
+          var old = function(){ v1 = true; if(skip) return null; return rpc('pawfolio_chore_done_owner', { p_chore: e.choreId, p_slot: e.slot, p_day: e.day, p_done_at: at }); };
+          return (v1 ? Promise.resolve(old()) : rpc('pawfolio_chore_mark_owner', { p_chore: e.choreId, p_slot: e.slot, p_day: e.day, p_at: at,
+            p_status: skip ? 'skipped' : 'done', p_reason: skip ? e.reason : null, p_note: skip ? (e.note || null) : null }).then(null, function(err){ if(missing(err)) return old(); throw err; })).then(function(r){
+            if(r === null) return;          // a skip waits until the server has migration 0015
             e.pending = false;
-            if(r && r.done){ e.srv = r.done.id; e.by = r.done.by; e.name = r.done.label; e.at = new Date(r.done.at).getTime(); e.already = r.outcome === 'already'; }
+            if(r && r.done){ e.srv = r.done.id; e.by = r.done.by; e.name = r.done.label; e.at = new Date(r.done.at).getTime(); setStatus(e, r.done); e.already = r.outcome === 'already'; }
           });
         });
       }, Promise.resolve());
     });
-    p = p.then(function(){ return rpc('pawfolio_chores_pull', { p_since: since }); }).then(function(pull){
+    p = p.then(function(){
+      if(v1) return rpc('pawfolio_chores_pull', { p_since: since });
+      return rpc('pawfolio_chores_pull_v2', { p_since: since }).then(null, function(err){ if(missing(err)) return rpc('pawfolio_chores_pull', { p_since: since }); throw err; });
+    }).then(function(pull){
       if(pull) applyPull(S, pull, since);
-      var keep = addDays(today, -LOG_KEEP_DAYS);
-      S.log = S.log.filter(function(e){ return e.day >= keep; });
+      S.log = S.log.filter(function(e){ return e.day >= since; });
       S.lastSync = Date.now();
       return S;
     });
@@ -550,7 +763,7 @@
     C.injectCss();
     var tz = host.tz ? host.tz() : localTz();
     var S = normalize(host.load(), host.ownerName());
-    var view = 'today', opt = {}, sheet = null, syncing = null, syncErr = false, confirmKey = null;
+    var view = 'today', opt = {}, syncing = null, syncErr = false, confirmKey = null;
     var say = host.toast || toast;
     root.classList.add('pfc');
 
@@ -562,7 +775,7 @@
       if(syncing) return syncing.then(function(){ return S.syncedRev !== S.rev || S.log.some(function(e){ return e.pending; }) ? sync() : null; });
       syncing = Promise.resolve().then(function(){ return host.sync(S); }).then(function(){
         syncErr = false;
-        S.log.forEach(function(e){ if(e.already){ delete e.already; say('Already done by ' + e.name + ' at ' + fmtClock(e.at, tz)); } });
+        S.log.forEach(function(e){ if(e.already){ delete e.already; say(alreadyMsg(e, tz)); } });
         host.save(S);
       }, function(){ syncErr = true; }).then(function(){ syncing = null; render(); });
       return syncing;
@@ -635,22 +848,27 @@
     }
     function render(){
       var vm = ownerVm(S, pets(), tz);
-      var body = view === 'today' ? renderToday(vm, { allDone: opt.allDone, emptyHtml: starterHtml() }) : view === 'activity' ? renderActivity(vm, opt) : view === 'chores' ? renderChores(vm) : renderFamily();
+      var body = view === 'today' ? renderToday(vm, { allDone: opt.allDone, emptyHtml: starterHtml(), busy: {} }) : view === 'activity' ? renderActivity(vm, opt) : view === 'chores' ? renderChores(vm) : renderFamily();
       var focus = document.activeElement && document.activeElement.hasAttribute && document.activeElement.hasAttribute('data-pfc-newname') ? document.activeElement.value : null;
       root.innerHTML = metaLine(vm) + tabs() + '<div data-pfc-body>' + body + '</div>';
       if(focus != null){ var i = root.querySelector('[data-pfc-newname]'); if(i){ i.value = focus; i.focus(); } }
     }
 
     /* ---- actions ---- */
-    function markDone(cid, slot){
+    function markDone(cid, slot, reason, note){
       var o = ownerOf(S), day = dayIn(tz);
       var have = S.log.filter(function(e){ return e.choreId === cid && e.slot === slot && e.day === day; })[0];
-      if(have){ render(); say('Already done by ' + have.name + ' at ' + fmtClock(have.at, tz)); return; }
+      if(have){ render(); say(alreadyMsg(have, tz)); return; }
       var e = { id: 'l' + uid(), choreId: cid, slot: slot, day: day, by: o.id, name: o.name, at: Date.now(), pending: true };
+      if(reason){ e.status = 'skipped'; e.reason = reason; if(note) e.note = note; }
       S.log.push(e); save(); render();
       var c = S.chores.filter(function(x){ return x.id === cid; })[0];
-      say((c ? c.name : 'Chore') + ' marked done', function(){ undo(e.id); });
+      say((c ? c.name : 'Chore') + (reason ? ' skipped · ' + reasonText(e) : ' marked done'), function(){ undo(e.id); });
       syncSoon();
+    }
+    function markSkip(cid, slot){
+      var c = S.chores.filter(function(x){ return x.id === cid; })[0];
+      skipSheet(slotTitle(c, slot), function(reason, note){ markDone(cid, slot, reason, note); });
     }
     function undo(id){
       var e = S.log.filter(function(x){ return x.id === id; })[0]; if(!e) return;
@@ -696,21 +914,13 @@
     }
     function starter(){
       var ps = pets(), n = 0;
-      ps.slice(0, 6).forEach(function(p){ S.chores.push({ id: 'c' + uid() + (n++), name: 'Feed ' + p.name, icon: '🍽️', petId: p.id, petName: p.name, freq: 'daily', slots: [{ label: 'Breakfast', time: '07:00' }, { label: 'Dinner', time: '17:30' }], who: 'any' }); });
-      S.chores.push({ id: 'c' + uid() + 'w', name: 'Fresh water bowls', icon: '💧', petId: 'all', freq: 'daily', slots: [{ label: '', time: '08:00' }], who: 'any' });
+      ps.slice(0, 6).forEach(function(p){ S.chores.push({ id: 'c' + uid() + (n++), name: 'Feed ' + p.name, icon: '🍽️', petId: p.id, petName: p.name, freq: 'daily', slots: [{ label: 'Breakfast', time: '07:00' }, { label: 'Dinner', time: '17:30' }], who: 'any', trackFrom: dayIn(tz) }); });
+      S.chores.push({ id: 'c' + uid() + 'w', name: 'Fresh water bowls', icon: '💧', petId: 'all', freq: 'daily', slots: [{ label: '', time: '08:00' }], who: 'any', trackFrom: dayIn(tz) });
       save(true); render(); syncSoon();
     }
 
     /* ---- sheets ---- */
-    function closeSheet(){ if(sheet){ sheet.remove(); sheet = null; document.documentElement.style.overflow = ''; } }
-    function openSheetEl(html){
-      closeSheet();
-      sheet = document.createElement('div'); sheet.className = 'pfc pfc-sheetbg';
-      sheet.innerHTML = '<div class="pfc-sheet" role="dialog" aria-modal="true">' + html + '</div>';
-      sheet.addEventListener('click', function(e){ if(e.target === sheet) closeSheet(); });
-      document.body.appendChild(sheet); document.documentElement.style.overflow = 'hidden';
-      return sheet;
-    }
+    var openSheetEl = openSheet;
     function openShare(p){
       var token = host.tokenGet(p.id); if(!token) return;
       var url = host.linkFor(token);
@@ -797,6 +1007,10 @@
         if(pp){ d.petId = pp.id; d.petName = pp.name; } else if(d.petId === 'all'){ delete d.petName; }
         if(d.freq === 'daily') d.slots.sort(function(a, b){ return hmMin(a.time) - hmMin(b.time); });
         if(d.freq === 'every' && !(editing && c.freq === 'every' && c.everyN === d.everyN)) d.start = dayIn(tz);
+        // Activity counts "Missed" only from the day a chore was added or its schedule changed.
+        var moved = !editing || c.freq !== d.freq || (d.freq === 'every' && +c.everyN !== +d.everyN) || (d.freq === 'weekly' && +c.weekday !== +d.weekday) ||
+          (d.freq === 'daily' && (c.slots || []).length !== d.slots.length);
+        if(moved || !d.trackFrom) d.trackFrom = dayIn(tz);
         if(editing){
           // A changed schedule changes what each check-off slot means; keep today's taps only if the times still line up.
           if(c.freq !== d.freq || (d.freq === 'daily' && c.slots.length !== d.slots.length)) S.log = S.log.filter(function(e){ return !(e.choreId === c.id && e.day === dayIn(tz) && e.pending); });
@@ -811,6 +1025,7 @@
       var t = e.target;
       var v = t.closest('[data-pfc-view]'); if(v){ view = v.getAttribute('data-pfc-view'); confirmKey = null; render(); if(view === 'today' || view === 'activity' || view === 'family') sync(); return; }
       var d = t.closest('[data-pfc-done]'); if(d){ var p = d.getAttribute('data-pfc-done').split('|'); markDone(p[0], +p[1]); return; }
+      var sk = t.closest('[data-pfc-skip]'); if(sk){ var q2 = sk.getAttribute('data-pfc-skip').split('|'); markSkip(q2[0], +q2[1]); return; }
       var u = t.closest('[data-pfc-undo]'); if(u){ undo(u.getAttribute('data-pfc-undo')); return; }
       var tg = t.closest('[data-pfc-toggle]'); if(tg){ var k = tg.getAttribute('data-pfc-toggle'); opt[k] = !opt[k]; render(); return; }
       if(t.closest('[data-pfc-add]')){ openChore(null); return; }

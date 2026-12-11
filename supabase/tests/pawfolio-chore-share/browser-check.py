@@ -1,4 +1,5 @@
-"""Phone-size browser check for Pet Chores (owner screen + family link page).
+"""Phone-size browser check for the To-Do List (owner screen + family link page),
+called Pet Chores in v3.62.0. Covers skips with reasons and the 7-day Activity.
 
 Needs: python playwright + chromium, the fake backend running
 (SERVE_ONLY=1 FN_PORT=8799 ./run.sh) and the repo served on :8100
@@ -114,6 +115,7 @@ SAMPLE = """
     { id: 'c5', name: 'Fresh water bowls', icon: '💧', petId: 'all', freq: 'daily', slots: [{ label: '', time: '08:00' }], who: 'any' },
     { id: 'c6', name: 'Brush Biscuit', icon: '🪥', petId: 1001, petName: 'Biscuit', freq: 'every', everyN: 3, start: C.util.addDays(today, -3), who: 'm1' },
     { id: 'c7', name: 'Wash pet beds', icon: '🛏️', petId: 'all', freq: 'weekly', weekday: wd, who: 'm1' }];
+  S.chores.forEach(c => { c.trackFrom = C.util.addDays(today, -6); });
   S.rev = 2;
   localStorage.setItem('pawfolioChores', JSON.stringify(S));
 })();
@@ -129,9 +131,12 @@ def main():
         assert lock.count() == 1 and 'Pawfolio' in lock.inner_text(), 'free lock missing'
         assert not pg.locator('#pf-chores-root').is_visible(), 'root visible for free'
         assert pg.locator('#pf-chores-root .pfc-tabs').count() == 0, 'mounted for free'
+        assert 'To-Do List' in pg.locator('#tab-pet-chores').inner_text(), 'lock card name'
+        assert pg.locator('.sidebar-item[data-tab="pet-chores"]').text_content().strip().startswith('To-Do List'), pg.locator('.sidebar-item[data-tab="pet-chores"]').text_content()
         shot(pg, path=f'{OUT}/free-upsell.png')
+        shot(pg, path=f'{OUT}/lock-card.png')
         pg.locator('#tab-pet-chores [data-pf-unlock]').click(); pg.wait_for_timeout(300)
-        assert 'Pet Chores' in pg.content(), 'unlock text'
+        assert 'To-Do List and sharing doses' in pg.content() and 'Pet Chores' not in pg.inner_text('body'), 'unlock text'
         shot(pg, path=f'{OUT}/free-unlock-sheet.png')
         ctx.close()
 
@@ -172,29 +177,80 @@ def main():
           join pawfolio_chore_people p on p.owner_user = c.owner_user and p.local_id = (array['m2','m3','m4','m1'])[1 + (g.d + s.slot + length(c.local_id)) % 4]
           where c.owner_user = '{OWNER}' and c.freq = 'daily' and s.slot < jsonb_array_length(c.slots)
           on conflict do nothing""")
+        # a few skips with different reasons, and a couple of missed (deleted check-offs)
+        sql(f"""update pawfolio_chore_done d set status = 'skipped', reason = v.reason, note = v.note
+          from pawfolio_chores c, (values ('c4', 0, 1, 'weather', null), ('c2', 1, 2, 'sick', null), ('c3', 0, 3, 'other', 'Out of litter, buying more'), ('c1', 1, 4, 'vet', null)) v(lid, slot, ago, reason, note)
+          where c.id = d.chore_id and c.owner_user = '{OWNER}' and c.local_id = v.lid and d.slot = v.slot and d.day = current_date - v.ago""")
+        sql(f"""delete from pawfolio_chore_done d using pawfolio_chores c where c.id = d.chore_id and c.owner_user = '{OWNER}'
+          and ((c.local_id = 'c5' and d.day = current_date - 2) or (c.local_id = 'c3' and d.day = current_date - 1))""")
         # Owner taps Done on breakfast (overdue at 3 PM)
         pg.click('[data-pfc-view="today"]'); pg.wait_for_timeout(300)
         pg.locator('.pfc-row', has_text='Feed Maple').filter(has_text='Morning').locator('[data-pfc-done]').click()
         pg.wait_for_timeout(1500)
         r = sql(f"select actor_label from pawfolio_chore_done d join pawfolio_chores c on c.id = d.chore_id where c.owner_user = '{OWNER}' and c.local_id = 'c2' and d.slot = 0 and d.day = current_date")
         assert r and r[0]['actor_label'] == 'Mom', r
+        # Owner skips Walk Biscuit · Morning: reason sheet, Skip disabled until a reason
+        pg.locator('.pfc-row', has_text='Walk Biscuit').filter(has_text='Morning').locator('[data-pfc-skip]').click(); pg.wait_for_timeout(200)
+        sheet = pg.locator('.pfc-sheet')
+        assert sheet.locator('[data-r]').count() == 7 and sheet.locator('[data-ok]').is_disabled(), 'skip sheet'
+        for lab in ['Bad weather', 'Pet not feeling well', 'Vet\u2019s instructions', 'Pet is away (boarding, groomer, vet)', 'Ran out of food or supplies', 'Not needed today', 'Other']:
+            assert lab in sheet.inner_text(), lab
+        sheet.locator('[data-r="other"]').click()
+        assert sheet.locator('#pfc-snote').is_visible() and sheet.locator('[data-ok]').is_disabled(), 'other needs a note'
+        assert sheet.locator('#pfc-snote').get_attribute('maxlength') == '60'
+        sheet.locator('[data-r="weather"]').click()
+        assert not sheet.locator('#pfc-snote').is_visible() and not sheet.locator('[data-ok]').is_disabled()
+        shot(pg, path=f'{OUT}/skip-sheet.png')
+        sheet.locator('[data-ok]').click(); pg.wait_for_timeout(1500)
+        r = sql(f"select status, reason, actor_label from pawfolio_chore_done d join pawfolio_chores c on c.id = d.chore_id where c.owner_user = '{OWNER}' and c.local_id = 'c4' and d.slot = 0 and d.day = current_date")
+        assert r and r[0] == {'status': 'skipped', 'reason': 'weather', 'actor_label': 'Mom'}, r
+        row = pg.locator('.pfc-row.is-skipped', has_text='Walk Biscuit')
+        assert 'Skipped by Mom · Bad weather ·' in row.inner_text(), row.inner_text()
+        assert '1 skipped' in pg.locator('.pfc-sum').inner_text()
+        pg.evaluate("window.__keepScroll = true; document.querySelector('.pfc-row.is-skipped').scrollIntoView({block: 'center'})")
+        shot(pg, path=f'{OUT}/owner-today-skipped.png')
+        pg.evaluate("window.__keepScroll = false")
         ctx_tokens = tokens
 
         # ---------- Ava's link ----------
         actx = ctx_for(b, ''); ap = actx.new_page(); watch(ap, 'ava')
         ap.goto(APP + '/chores.html#t=' + tokens['Ava']); ap.wait_for_selector('.pfc-sum', timeout=8000)
         assert '#t=' not in ap.url, 'token left in address bar'
-        assert ap.locator('#title').inner_text() == 'Ava\u2019s pet chores'
-        assert 'Shared by Mom from Pawfolio' in ap.locator('#sub').inner_text() and 'Biscuit & Maple' in ap.locator('#sub').inner_text()
+        assert ap.locator('#title').inner_text() == 'For Biscuit & Maple today', ap.locator('#title').inner_text()
+        assert ap.locator('#sub').inner_text() == 'Ava · Shared by Mom from Pawfolio', ap.locator('#sub').inner_text()
+        assert ap.title() == 'To-Do Today', ap.title()
         assert 'Done by Mom at' in ap.inner_text('#app')
+        assert 'Skipped by Mom · Bad weather' in ap.inner_text('#app'), 'link sees owner skip'
+        shot(ap, path=f'{OUT}/link-today-header.png')
+        # Ava skips with Other + a note
+        ap.locator('.pfc-row', has_text='Clean the litter box').locator('[data-pfc-skip]').click(); ap.wait_for_timeout(200)
+        ap.locator('.pfc-sheet [data-r="other"]').click()
+        assert ap.locator('.pfc-sheet [data-ok]').is_disabled()
+        ap.fill('#pfc-snote', 'Leo already did it at lunch')
+        ap.locator('.pfc-sheet [data-ok]').click(); ap.wait_for_timeout(900)
+        assert 'skipped · Leo already did it at lunch' in ap.locator('#pfc-toast').inner_text()
+        assert 'Skipped by Ava · Leo already did it at lunch' in ap.locator('.pfc-row', has_text='Clean the litter box').inner_text()
+        assert ap.locator('.pfc-row', has_text='Clean the litter box').locator('[data-pfc-undo]').count() == 1
+        r = sql(f"select status, reason, note from pawfolio_chore_done d join pawfolio_chores c on c.id = d.chore_id where c.owner_user = '{OWNER}' and c.local_id = 'c3' and d.day = current_date")
+        assert r and r[0] == {'status': 'skipped', 'reason': 'other', 'note': 'Leo already did it at lunch'}, r
         ap.locator('.pfc-row', has_text='Fresh water bowls').locator('[data-pfc-done]').click(); ap.wait_for_timeout(800)
         assert ap.locator('.pfc-row', has_text='Fresh water bowls').locator('[data-pfc-undo]').count() == 1
         shot(ap, path=f'{OUT}/ava-today.png')
         shot(ap, path=f'{OUT}/ava-today-full.png', full_page=True)
         assert ap.locator('[data-pfc-add], [data-pfc-edit], [data-pfc-act]').count() == 0, 'link page can edit'
         ap.click('.pfc-bnav [data-v="activity"]'); ap.wait_for_timeout(300)
-        assert 'This week' in ap.inner_text('#app') and 'Who did what' in ap.inner_text('#app')
+        txt = ap.inner_text('#app')
+        assert 'This week' in txt and 'Day by day' in txt and 'skipped' in txt, txt[:400]
+        assert ap.locator('.pfc-day').count() == 7, ap.locator('.pfc-day').count()
+        assert ap.locator('.pfc-day.is-open').count() == 1, 'only today open'
+        assert 'Bad weather' in ap.locator('.pfc-wk').inner_text() and 'missed' in ap.locator('.pfc-wk').inner_text(), ap.locator('.pfc-wk').inner_text()
+        ap.locator('.pfc-dhead', has_text='Yesterday').click(); ap.wait_for_timeout(200)
+        y = ap.locator('.pfc-day.is-open', has_text='Yesterday').inner_text()
+        assert 'Missed' in y and 'Skipped by' in y and 'Bad weather' in y and 'Done by' in y, y
         shot(ap, path=f'{OUT}/ava-activity.png')
+        ap.evaluate("window.__keepScroll = true; window.scrollTo(0, document.querySelectorAll('.pfc-sec')[1].getBoundingClientRect().top + scrollY - 12)")
+        shot(ap, path=f'{OUT}/link-activity.png')
+        ap.evaluate("window.__keepScroll = false")
 
         # ---------- Dad: stale page, double tap ----------
         dctx = ctx_for(b, ''); dp = dctx.new_page(); watch(dp, 'dad')
@@ -208,11 +264,22 @@ def main():
         cnt = sql(f"select count(*)::int n from pawfolio_chore_done d join pawfolio_chores c on c.id = d.chore_id where c.owner_user = '{OWNER}' and c.local_id = 'c4' and d.slot = 1 and d.day = current_date")[0]['n']
         assert cnt == 1, cnt
         dp.screenshot(path=f'{OUT}/dad-already-done.png')
+        # Dad tries Done on what Mom skipped (stale page) -> already skipped
+        dp.goto(APP + '/chores.html'); dp.wait_for_selector('.pfc-sum')
+        cid = sql(f"select id::text from pawfolio_chores where owner_user = '{OWNER}' and local_id = 'c4'")[0]['id']
+        # put a Done button for it on the page as a stale copy would have
+        dp.evaluate("k => { const b = document.createElement('button'); b.setAttribute('data-pfc-done', k); b.id = 'stale'; document.querySelector('.pfc-list').appendChild(b); }", cid + '|0')
+        dp.click('#stale'); dp.wait_for_timeout(800)
+        toast = dp.locator('#pfc-toast').inner_text()
+        assert 'Already skipped by Mom · Bad weather' in toast, toast
 
         # ---------- Owner sees family check-offs ----------
         pg.click('[data-pfc-view="activity"]'); pg.wait_for_timeout(1500)
         txt = root.inner_text()
         assert 'Ava' in txt and 'Fresh water bowls' in txt, 'owner did not pull'
+        assert 'Skipped by Ava · Leo already did it at lunch' in txt, 'owner did not pull the skip'
+        assert 'more still to do today' in txt
+        assert pg.locator('#pf-chores-root .pfc-day').count() == 7
         shot(pg, path=f'{OUT}/owner-activity.png')
         pg.click('[data-pfc-view="today"]'); pg.wait_for_timeout(300)
         shot(pg, path=f'{OUT}/owner-today.png')
