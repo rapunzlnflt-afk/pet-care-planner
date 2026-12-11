@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <!-- Lets sw.js and checkFresh() notice a newer copy of this page. Bump when this page or chores-core.js changes. -->
-  <meta name="app-version" content="3.63.0">
+  <meta name="app-version" content="3.63.1">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
@@ -22,13 +22,16 @@
   <link rel="manifest" href="./chores.webmanifest">
   <style>
     *{ box-sizing:border-box; }
-    body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; background:#f6f7fb; color:#2d3748; line-height:1.45; }
+    body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; background:#e9ecf3; color:#2d3748; line-height:1.45; }
     header{ background:linear-gradient(135deg,#5B5BD6,#4C4CC8); color:#fff; padding:calc(16px + env(safe-area-inset-top)) 18px 18px; border-radius:0 0 18px 18px; }
     header .in{ max-width:640px; margin:0 auto; }
-    .brand{ font-size:13px; opacity:.95; display:flex; align-items:center; gap:8px; }
-    .brand img{ border-radius:6px; }
-    header h1{ margin:8px 0 0; font-size:22px; font-weight:800; line-height:1.25; overflow-wrap:anywhere; }
-    header .sub{ font-size:14px; opacity:.92; margin-top:3px; }
+    header .row{ display:flex; align-items:center; gap:14px; }
+    header .row img{ width:52px; height:52px; border-radius:12px; box-shadow:0 1px 4px rgba(0,0,0,.25); flex:none; }
+    header h1{ margin:0; font-size:22px; font-weight:800; line-height:1.2; overflow-wrap:anywhere; }
+    header .date{ font-size:15px; opacity:.95; margin-top:3px; }
+    header .date:empty{ display:none; }
+    header .by{ font-size:14px; opacity:.88; margin-top:12px; padding-top:10px; border-top:1px solid rgba(255,255,255,.25); }
+    header .by:empty{ display:none; }
     main{ max-width:640px; margin:0 auto; padding:0 14px 110px; }
     .card{ background:#fff; border:1px solid #e2e8f0; border-radius:14px; padding:22px 18px; margin-top:18px; text-align:center; }
     .card h2{ margin:0 0 6px; font-size:18px; }
@@ -40,8 +43,9 @@
   </style>
 </head>
 <body>
-  <header><div class="in"><div class="brand"><img src="./icon-192.png" alt="" width="24" height="24"><span>Pawfolio &bull; To-Do Today</span></div>
-    <h1 id="title">To-Do Today</h1><div class="sub" id="sub">Loading…</div><div class="sub" id="date"></div></div></header>
+  <header><div class="in"><div class="row"><img src="./icon-192.png" alt="Pawfolio" width="52" height="52">
+    <div><h1 id="title">To-Do Today</h1><div class="date" id="date"></div></div></div>
+    <div class="by" id="sub">Loading…</div></div></header>
   <main id="app"></main>
   <script src="./chores-core.js?v=3.63.0"></script>
   <script>
@@ -103,8 +107,8 @@
         undo: function(id){ return call('undo', { done_id: id }); }
       }, {
         onState: function(st){
-          // "For Biscuit & Maple today", then "Ava · Shared by Mom from Pawfolio".
-          head(C.petHeading(st.pets), (st.me && st.me.label ? st.me.label + ' · ' : '') + 'Shared by ' + (st.owner || 'your family') + ' from Pawfolio',
+          // "For Biscuit & Maple today" + date, then "Ava's list · Shared by Mom from Pawfolio".
+          head(C.petHeading(st.pets), (st.me && st.me.label ? st.me.label + '\u2019s list · ' : '') + 'Shared by ' + (st.owner || 'your family') + ' from Pawfolio',
             new Date(Date.UTC(+st.today.slice(0, 4), +st.today.slice(5, 7) - 1, +st.today.slice(8, 10))).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }));
         },
         onOff: function(code, owner){ mounted = null; showOff(code, owner); },
