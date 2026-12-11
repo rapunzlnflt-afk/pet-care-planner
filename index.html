@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.62.0">
+                          <meta name="app-version" content="3.63.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -1057,7 +1057,7 @@ body.pf-ho-lock{overflow:hidden;}
      <button class="sidebar-item" data-tab="timeline">Timeline</button>
      <button class="sidebar-item" data-tab="vaccinations">Vaccinations</button>
      <button class="sidebar-item" data-tab="medications">Medications</button>
-     <button class="sidebar-item" data-tab="pet-chores">Pet Chores</button>
+     <button class="sidebar-item" data-tab="pet-chores">To-Do List</button>
      <button class="sidebar-item" data-tab="weight-tracker">Weight Tracker</button>
      <button class="sidebar-item" data-tab="expenses">Expense Tracker</button>
      <button class="sidebar-item" data-tab="pet-sitter">Pet Sitter Info</button>
@@ -1816,9 +1816,9 @@ body.pf-ho-lock{overflow:hidden;}
     </section>
 
     <!-- WEIGHT TRACKER TAB -->
-    <!-- v3.62.0: Pet Chores (Pawfolio Complete). UI from chores-core.js; family link page is chores.html. -->
+    <!-- v3.62.0: Pet Chores, renamed To-Do List in v3.63.0 (Pawfolio Complete). UI from chores-core.js; family link page is chores.html. -->
     <section id="tab-pet-chores" class="tab-content">
-     <h2 class="font-heading text-2xl font-bold text-primary mb-2">Pet Chores</h2>
+     <h2 class="font-heading text-2xl font-bold text-primary mb-2">To-Do List</h2>
      <div id="pf-chores-root"></div>
     </section>
 
@@ -13347,7 +13347,7 @@ try {
 
 <script>
   /* === Pawfolio tiers v3.29.0 — free / paid gate ===
-     Self-contained. Adds a lock to the seven Complete tabs (v3.62.0: Pet Chores).
+     Self-contained. Adds a lock to the seven Complete tabs (v3.62.0: Pet Chores, now To-Do List).
      Free tabs are untouched. Printing, sharing, export and
      unlimited pets stay free by design (never referenced here). */
   (function(){
@@ -13379,7 +13379,7 @@ try {
       { tab:'timeline',       form:null,           list:null,           listEl:'timeline-list',      label:'Timeline' },
       { tab:'document-vault', form:'doc-form',     list:'documents',    listEl:'documents-list',     label:'Document Vault' },
       // v3.62.0: chores live outside the record store (key pawfolioChores), so like Timeline it always shows the intro lock.
-      { tab:'pet-chores',     form:null,           list:null,           listEl:'pf-chores-root',     label:'Pet Chores' }
+      { tab:'pet-chores',     form:null,           list:null,           listEl:'pf-chores-root',     label:'To-Do List' }
     ];
 
     var FORM_IDS = PAID.filter(function(p){ return p.form; }).map(function(p){ return p.form; });
@@ -13561,8 +13561,8 @@ try {
       + 'receipts, adoption paperwork, lab results \u2014 filed under the right pet.',
       'pet-chores':
         'Share feeding, walks and litter duty with your family. Each person gets their own '
-      + 'link to check chores off from any phone \u2014 no app, account or plan needed \u2014 '
-      + 'and everyone sees who did what, so nobody feeds the dog twice.'
+      + 'link to check things off (or skip them, with a reason) from any phone \u2014 no app, '
+      + 'account or plan needed \u2014 and everyone sees the last 7 days of who did what, so nobody feeds the dog twice.'
     };
 
 
@@ -13697,7 +13697,7 @@ try {
           '<div class="pf-modal-card">'
         +   '<h3 style="margin:0 0 8px;font-size:18px;">Pawfolio <span class="pf-tag">Complete</span></h3>'
         +   '<p style="margin:0 0 14px;font-size:14px;line-height:1.5;color:#64748b;">'
-        +     'Unlocks Vet Visits, Vaccinations, Weight, Expenses, Timeline, Document Vault, Pet Chores and sharing doses with a sitter. '
+        +     'Unlocks Vet Visits, Vaccinations, Weight, Expenses, Timeline, Document Vault, To-Do List and sharing doses with a sitter. '
         +     '$4.99 a month or $29.99 a year. Printing, the sitter info link and export stay free.</p>'
         +   '<a href="' + BUY_URL + '" target="_blank" rel="noopener" class="pf-lock-btn" '
         +     'style="display:inline-block;text-decoration:none;">Get Pawfolio Complete</a>'
@@ -15755,13 +15755,14 @@ try {
 [data-theme="dark"] .pf-map-msg .pf-sm-note { background: #1e2732; }
 [data-theme="dark"] .pf-map-num.off { background: #1e2732; color: #c7c5ff; border-color: #8b7cf8; }
 </style>
-<script src="chores-core.js?v=3.62.0"></script>
+<script src="chores-core.js?v=3.63.0"></script>
 <script>
-/* === Pawfolio v3.62.0 — Pet Chores (Pawfolio Complete) ===
-   Owner screen for household pet chores. Chores, people and every check-off
-   are kept on this phone (pawfolioChores, included in Save My Data backups).
+/* === Pawfolio v3.62.0 — Pet Chores, v3.63.0 — renamed To-Do List (Pawfolio Complete) ===
+   Owner screen for the household pet to-do list. Chores, people and the last 7
+   days of check-offs and skips are kept on this phone (pawfolioChores, included
+   in Save My Data backups).
    Once the owner makes a family link, chores + people are pushed to the server
-   (migration 0014, RPC pawfolio_chores_sync) and check-offs pulled back, every
+   (migrations 0014 + 0015, RPC pawfolio_chores_sync) and check-offs pulled back, every
    minute while this tab is open. Each person's link secret is kept only on
    this phone (pawfolioChoreLinks, never backed up); the server stores a hash.
    Family page: chores.html, server: pawfolio-chore-share. */
@@ -15772,7 +15773,7 @@ try {
   var root = document.getElementById('pf-chores-root'); if(!root) return;
   var ctrl = null, timer = null;
   function readJSON(k, d){ try { var v = JSON.parse(localStorage.getItem(k) || 'null'); return v == null ? d : v; } catch(e){ return d; } }
-  function writeJSON(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch(e){ if(typeof window.toast === 'function') window.toast('Storage is full \u2014 Pet Chores could not save.'); return false; } }
+  function writeJSON(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch(e){ if(typeof window.toast === 'function') window.toast('Storage is full \u2014 the To-Do List could not save.'); return false; } }
   function paid(){ return typeof window.pawfolioIsPaid === 'function' && !!window.pawfolioIsPaid(); }
   function configured(){ return typeof window.isSupabaseConfigured === 'function' && !!window.isSupabaseConfigured(); }
   function ownerName(){
@@ -15802,8 +15803,8 @@ try {
     linkFor: function(t){ return linkBase() + '#t=' + t; },
     canShare: configured,
     share: function(url, p, owner){
-      var text = owner + ' shared ' + p.name + '\u2019s pet chores from Pawfolio. Open it to see today\u2019s chores and tap Done:';
-      if(navigator.share) return navigator.share({ title: 'Pet chores', text: text, url: url }).catch(function(e){ if(e && e.name === 'AbortError') return; return copy(url); });
+      var text = owner + ' shared ' + p.name + '\u2019s pet to-do list from Pawfolio. Open it to see what\u2019s due today and tap Done:';
+      if(navigator.share) return navigator.share({ title: 'To-Do Today', text: text, url: url }).catch(function(e){ if(e && e.name === 'AbortError') return; return copy(url); });
       return copy(url);
     },
     sync: function(S){

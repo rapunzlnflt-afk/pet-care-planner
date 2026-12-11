@@ -3,20 +3,20 @@
 <head>
   <meta charset="UTF-8">
   <!-- Lets sw.js and checkFresh() notice a newer copy of this page. Bump when this page or chores-core.js changes. -->
-  <meta name="app-version" content="3.62.0">
+  <meta name="app-version" content="3.63.0">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <meta name="referrer" content="no-referrer">
-  <title>Pet chores — Pawfolio</title>
+  <title>To-Do Today</title>
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Pawfolio">
-  <meta property="og:title" content="Pet chores — Pawfolio">
-  <meta property="og:description" content="See today's pet chores and tap Done.">
+  <meta property="og:title" content="To-Do Today — Pawfolio">
+  <meta property="og:description" content="See today's pet to-do list and tap Done.">
   <meta property="og:image" content="https://cleartrackapps.com/pet-care-planner/icon-192.png">
   <meta name="theme-color" content="#5B5BD6">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Pet chores">
+  <meta name="apple-mobile-web-app-title" content="To-Do Today">
   <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="icon" href="./icon-192.png">
   <link rel="manifest" href="./chores.webmanifest">
@@ -40,13 +40,16 @@
   </style>
 </head>
 <body>
-  <header><div class="in"><div class="brand"><img src="./icon-192.png" alt="" width="24" height="24"><span>Pawfolio &bull; Pet chores</span></div>
-    <h1 id="title">Pet chores</h1><div class="sub" id="sub">Loading…</div><div class="sub" id="date"></div></div></header>
+  <header><div class="in"><div class="brand"><img src="./icon-192.png" alt="" width="24" height="24"><span>Pawfolio &bull; To-Do Today</span></div>
+    <h1 id="title">To-Do Today</h1><div class="sub" id="sub">Loading…</div><div class="sub" id="date"></div></div></header>
   <main id="app"></main>
-  <script src="./chores-core.js?v=3.62.0"></script>
+  <script src="./chores-core.js?v=3.63.0"></script>
   <script>
-  /* Family chores link (v3.62.0). Check-off only: the person sees today's chores,
-     taps Done, can undo their own tap for 5 minutes, and sees who did what.
+  /* Family to-do link (v3.63.0; "Pet chores" in v3.62.0). Check-off only: the
+     person sees today's to-do list, taps Done or Skip (with a reason), can undo
+     their own tap for 5 minutes, and sees the last 7 days of who did what.
+     Sends v: 2 so the server includes skips (older cached pages don't, and
+     never see them).
      The link's secret lives in the #fragment (never sent by the browser) and is
      kept on this phone so a Home Screen copy keeps working. The server
      (pawfolio-chore-share) only knows a hash of it. */
@@ -63,7 +66,7 @@
     function token(){ return fromHash || ls(KEY_TOKEN) || ''; }
 
     function call(action, extra){
-      var body = Object.assign({ action: action, token: token() }, extra || {});
+      var body = Object.assign({ action: action, token: token(), v: 2 }, extra || {});
       return fetch(FN, { method: 'POST', headers: { 'content-type': 'application/json', apikey: ANON }, body: JSON.stringify(body) })
         .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){
           if(r.ok && j.state) return j;
@@ -74,16 +77,15 @@
       document.getElementById('title').textContent = title;
       document.getElementById('sub').textContent = sub || '';
       document.getElementById('date').textContent = date || '';
-      document.title = title + ' — Pawfolio';
     }
     function showPaste(msg){
-      head('Pet chores', 'From Pawfolio');
-      app.innerHTML = '<div class="card"><h2>Open your chores link</h2><p>' + U.esc(msg || 'Paste the link you were sent to see your chores here.') + '</p>' +
+      head('To-Do Today', 'From Pawfolio');
+      app.innerHTML = '<div class="card"><h2>Open your to-do link</h2><p>' + U.esc(msg || 'Paste the link you were sent to see your to-do list here.') + '</p>' +
         '<textarea id="paste" aria-label="Your link" placeholder="https://…/chores.html#t=…"></textarea><button type="button" id="go">Open</button></div>';
       document.getElementById('go').onclick = function(){ var t = tokenFrom(document.getElementById('paste').value); if(t){ fromHash = t; ls(KEY_TOKEN, t); start(); } };
     }
     function showOff(code, owner){
-      head('Pet chores', 'From Pawfolio');
+      head('To-Do Today', 'From Pawfolio');
       var who = owner || 'the person who shared it';
       app.innerHTML = code === 'link_off'
         ? '<div class="card"><h2>This link was turned off</h2><p>Ask ' + U.esc(who) + ' to send you a new one.</p></div>'
@@ -97,15 +99,16 @@
       mounted = C.mountMember(app, {
         load: function(){ return call('state').then(function(j){ return j.state; }); },
         done: function(id, slot){ return call('done', { chore_id: id, slot: slot }); },
+        skip: function(id, slot, reason, note){ return call('skip', { chore_id: id, slot: slot, reason: reason, note: note || null }); },
         undo: function(id){ return call('undo', { done_id: id }); }
       }, {
         onState: function(st){
-          var name = st.me && st.me.label || 'Your';
-          head(name + '\u2019s pet chores', 'Shared by ' + (st.owner || 'your family') + ' from Pawfolio' + (st.pets && st.pets.length ? ' · ' + U.andList(st.pets) : ''),
+          // "For Biscuit & Maple today", then "Ava · Shared by Mom from Pawfolio".
+          head(C.petHeading(st.pets), (st.me && st.me.label ? st.me.label + ' · ' : '') + 'Shared by ' + (st.owner || 'your family') + ' from Pawfolio',
             new Date(Date.UTC(+st.today.slice(0, 4), +st.today.slice(5, 7) - 1, +st.today.slice(8, 10))).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }));
         },
         onOff: function(code, owner){ mounted = null; showOff(code, owner); },
-        onError: function(){ if(!app.querySelector('.pfc-sum')) app.innerHTML = '<div class="card"><h2>Can\u2019t load chores</h2><p>Check your connection. This page will try again in a moment.</p></div>'; else C.toast('Could not reach Pawfolio. Check your connection.'); }
+        onError: function(){ if(!app.querySelector('.pfc-sum')) app.innerHTML = '<div class="card"><h2>Can\u2019t load the to-do list</h2><p>Check your connection. This page will try again in a moment.</p></div>'; else C.toast('Could not reach Pawfolio. Check your connection.'); }
       });
     }
 
