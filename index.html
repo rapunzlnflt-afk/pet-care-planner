@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.63.1">
+                          <meta name="app-version" content="3.63.2">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -9663,7 +9663,7 @@ try {
    Adds a "Veterinarians" section to the Overview page. Stores a list of vets (name, phone,
    address, website) and renders each as a card with:
      - tap-to-dial phone (tel: link)
-     - tap-for-maps address (opens Google Maps)
+     - tap-for-maps address (Apple Maps on iPhone/iPad, Google Maps elsewhere)
      - website link (auto-prefixed with https://)
    One vet by default, with an "Add another vet" option. Edit/delete per vet.
    Data lives in the app's own store under the 'vets' list, so it's included in backups. */
@@ -9688,9 +9688,18 @@ try {
     var digits = p.replace(/[^0-9]/g, '');
     return digits ? ('tel:' + plus + digits) : '';
   }
+  // v3.63.2: Apple Maps on iPhone/iPad (iPadOS can report as a Mac with touch),
+  // Google Maps everywhere else. Same rule as Sitter mode and sitter.html.
+  function appleMaps(){
+    var ua = navigator.userAgent || '';
+    if (/iPhone|iPad|iPod/.test(ua)) return true;
+    return (/Macintosh/.test(ua) || navigator.platform === 'MacIntel') && (navigator.maxTouchPoints || 0) > 1;
+  }
   function mapsHref(addr){
-    var a = String(addr || '').trim();
-    return a ? ('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(a)) : '';
+    var a = String(addr || '').trim().replace(/\s*\n\s*/g, ', ');
+    if (!a) return '';
+    var q = encodeURIComponent(a);
+    return appleMaps() ? 'https://maps.apple.com/?q=' + q : 'https://www.google.com/maps/search/?api=1&query=' + q;
   }
   function webHref(url){
     var u = String(url || '').trim();
