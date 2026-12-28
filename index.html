@@ -14343,18 +14343,18 @@ try {
       } else if(late && missedOf(m)){
         html += '<p class="pf-dose-missed"><strong>If missed:</strong> ' + esc(missedOf(m)) + '</p>';
       }
-      html += '<p class="font-body text-sm" style="font-weight:700;' + (late ? 'color:#b45309;' : 'color:var(--text-primary);') + '">' +
-              (late ? 'Due now · <span style="white-space:nowrap;">' + clock(due) + '</span>' : 'Next ' + noun + ': <span style="white-space:nowrap;">' + when(due) + '</span>') + '</p>';
+      var early = open ? '' : hold
+        ? '<button type="button" class="pf-dose-now" onclick="pfDoseHeld(\'' + st.pending.id + '\', \'' + st.lastTaken.taken_at + '\')">' + (due.getTime() <= Date.now() ? 'Give now' : 'Give early') + '</button>'
+        : '<button type="button" class="pf-dose-now" onclick="pfDoseEarly(\'' + st.pending.id + '\', \'' + st.pending.due_at + '\')">Give early</button>';
+      html += '<div class="pf-dose-head' + (late ? ' pf-dose-head--late' : '') + '"><div>' +
+              '<p class="pf-dose-k">' + (late ? 'Due now' : 'Next ' + noun) + '</p>' +
+              '<p class="pf-dose-v">' + (late ? clock(due) : when(due)) + '</p></div>' + early + '</div>';
       if(open){
         html += '<div class="pf-dose-btns">' +
                   '<button type="button" class="pf-dose-given" onclick="pfDoseLog(\'' + st.pending.id + '\', true)">✓ Given</button>' +
                   '<button type="button" class="pf-dose-skip" onclick="pfDoseLog(\'' + st.pending.id + '\', false)">Skip</button>' +
                 '</div>' +
                 (late ? '<button type="button" class="pf-dose-early" style="display:block;" onclick="pfDoseGivenAt(' + m.__id + ')">Given at a different time</button>' : '');
-      } else if(hold){
-        html += '<button type="button" class="pf-dose-early" onclick="pfDoseHeld(\'' + st.pending.id + '\', \'' + st.lastTaken.taken_at + '\')">' + (due.getTime() <= Date.now() ? 'Give now' : 'Give early') + '</button>';
-      } else {
-        html += '<button type="button" class="pf-dose-early" onclick="pfDoseEarly(\'' + st.pending.id + '\', \'' + st.pending.due_at + '\')">Give early</button>';
       }
     } else {
       // The course ended on a dose nobody recorded: it can still be recorded.
@@ -14363,20 +14363,21 @@ try {
       }
       html += '<p class="font-body text-sm text-secondary">No more ' + noun + 's scheduled.</p>';
     }
+    var change = changeable(st)
+      ? '<button type="button" class="pf-dose-act" aria-label="Change time given" onclick="pfDoseChangeTime(' + m.__id + ')">Change time</button>' : '';
+    var hist = st.lastResolved
+      ? '<button type="button" class="pf-dose-act" onclick="pfDoseHistory(' + m.__id + ')">' + (isSupp(m) ? 'Serving' : 'Dose') + ' history</button>' : '';
+    var shared = m.doseShared && paid() ? '<span>Shared with sitter</span>' : '';
+    // With nothing else for the last row, history sits beside the last dose.
+    if(!change && !shared && st.lastTaken){ change = hist; hist = ''; }
     if(st.lastTaken && st.lastTaken.taken_at){
       // Name the sitter when they gave it; the owner's own doses stay plain.
       var by = st.lastTaken.actor_member && st.lastTaken.actor_label ? ' by ' + esc(st.lastTaken.actor_label) : '';
-      html += '<p class="font-body text-xs text-secondary" style="margin-top:6px;">Last given' + by + ' ' + when(new Date(st.lastTaken.taken_at)) + '</p>';
+      html += '<div class="pf-dose-row"><span>Last given' + by + ' ' + when(new Date(st.lastTaken.taken_at)) + '</span>' + change + '</div>';
+    } else if(change){
+      html += '<div class="pf-dose-row">' + change + '</div>';
     }
-    if(changeable(st)){
-      html += '<button type="button" class="pf-dose-early" style="display:block;" onclick="pfDoseChangeTime(' + m.__id + ')">Change time given</button>';
-    }
-    if(st.lastResolved){
-      html += '<button type="button" class="pf-dose-early" style="display:block;" onclick="pfDoseHistory(' + m.__id + ')">' + (isSupp(m) ? 'Serving' : 'Dose') + ' history</button>';
-    }
-    if(m.doseShared && paid()){
-      html += '<p class="pf-dose-shared">Shared with sitter</p>';
-    }
+    if(hist || shared) html += '<div class="pf-dose-row">' + hist + shared + '</div>';
     return html + '</div>';
   };
 
@@ -14954,6 +14955,25 @@ try {
 </script>
 <style>
   .pf-dose-box { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(91,91,214,0.06); border: 1px solid rgba(91,91,214,0.18); }
+  .pf-dose-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; font-family: 'Karla', sans-serif; }
+  .pf-dose-k { font-size: 13px; line-height: 1.3; color: var(--text-secondary); margin: 0; }
+  .pf-dose-v { font-size: 17px; line-height: 1.3; font-weight: 700; color: var(--text-primary); margin: 0; }
+  .pf-dose-v::first-letter { text-transform: uppercase; }
+  .pf-dose-head--late .pf-dose-k, .pf-dose-head--late .pf-dose-v { color: #b45309; }
+  .pf-dose-head--late .pf-dose-k { font-weight: 700; }
+  .pf-dose-now { flex: 0 0 auto; min-height: 40px; padding: 8px 11px; border-radius: 8px; background: transparent; border: 1px solid rgba(91,91,214,0.45); color: #4338ca; font-family: 'Karla', sans-serif; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .pf-dose-row { display: flex; align-items: center; justify-content: space-between; gap: 0 12px; flex-wrap: wrap; margin-top: 10px; padding-top: 2px; border-top: 1px solid rgba(91,91,214,0.16); font-family: 'Karla', sans-serif; font-size: 14px; color: var(--text-secondary); }
+  .pf-dose-row + .pf-dose-row { margin-top: 2px; }
+  .pf-dose-early + .pf-dose-head { margin-top: 10px; }
+  .pf-dose-row > span { padding: 6px 0; line-height: 1.4; }
+  .pf-dose-act { min-height: 40px; padding: 4px 0; background: none; border: none; font-family: 'Karla', sans-serif; font-size: 14px; font-weight: 700; color: #4338ca; cursor: pointer; }
+  .pf-dose-now:focus-visible, .pf-dose-act:focus-visible { outline: 2px solid #5B5BD6; outline-offset: 2px; }
+  [data-theme="dark"] .pf-dose-k, [data-theme="dark"] .pf-dose-row { color: #b4b1c8; }
+  [data-theme="dark"] .pf-dose-box, [data-theme="dark"] .pf-dose-row { border-color: rgba(139,124,248,0.24); }
+  [data-theme="dark"] .pf-dose-head--late .pf-dose-k, [data-theme="dark"] .pf-dose-head--late .pf-dose-v { color: #f6c177; }
+  [data-theme="dark"] .pf-dose-now { color: #c7d2fe; border-color: rgba(165,180,252,0.45); }
+  [data-theme="dark"] .pf-dose-act { color: #a5b4fc; }
+  [data-theme="dark"] .pf-med-more { color: #a5b4fc !important; }
   .pf-dose-btns { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
   .pf-dose-btns button { font-family: 'Karla', sans-serif; font-size: 14px; font-weight: 700; padding: 8px 16px; border-radius: 8px; cursor: pointer; min-height: 40px; }
   .pf-dose-given { background: #5B5BD6; color: #fff; border: 1px solid #5B5BD6; }
@@ -15280,7 +15300,6 @@ try {
 })();
 </script>
 <style>
-  .pf-dose-shared { display: inline-block; margin-top: 8px; font-family: 'Karla', sans-serif; font-size: 12px; font-weight: 700; color: #4338ca; background: rgba(91,91,214,0.10); border-radius: 999px; padding: 3px 10px; }
   .pf-share-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border-color, #e5e7eb); }
   .pf-share-btn { display: block; width: 100%; margin-top: 8px; background: #5B5BD6; color: #fff; border: none; border-radius: 10px; padding: 11px; font-family: 'Karla', sans-serif; font-size: 15px; font-weight: 700; cursor: pointer; }
   .pf-share-stop { display: block; width: 100%; margin-top: 6px; background: none; border: none; color: #c53030; padding: 8px; font-family: 'Karla', sans-serif; font-size: 14px; font-weight: 700; cursor: pointer; }
