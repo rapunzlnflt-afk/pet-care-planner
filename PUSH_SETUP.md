@@ -181,6 +181,16 @@ Phone reminders mirror your in-app reminder settings:
 - **Vet visits / follow-ups** — at the appointment date & time.
 - **Medication refills** — on the refill date (9:00 AM local).
 - **Vaccinations** — on the next-due date (9:00 AM local).
+- **Doses** — 30 minutes early. If the dose isn't recorded, again when it's due
+  and every 20 minutes until an hour after (v3.64.0, migration
+  `0016_pawfolio_dose_repeats.sql`). Repeats go to the owner's phones only and
+  stop once the dose is given or skipped by anyone. "Got it, remind me later"
+  pauses them for 30 minutes without recording the dose. Android and computers
+  also show Got it / Open Pawfolio buttons on the notification; iPhones don't
+  support them. Doses the app holds as too soon are not repeated.
+
+Apply 0016 before publishing the app and the function. Both keep the first
+reminder working without it. Test with `supabase/tests/send-pet-reminders/run.sh`.
 
 Each one fires at every lead time you've selected on the **Appointment
 reminders** card (e.g. "1 day before", "1 hour before").
