@@ -67,7 +67,8 @@ interface DeviceRow {
 //   2. materializeDoseReminders() turns pending doses that are now due into
 //      pawfolio_reminders rows; the unique index on dose_event_id makes the
 //      insert safe to attempt every tick.
-// Doses notify at dose time only.
+// Then sendRepeats() (0016) reminds the owner again about doses still not
+// recorded: when due, then every 20 minutes until an hour after.
 // ---------------------------------------------------------------------------
 interface DueDoseRow {
   id: string;
@@ -345,9 +346,63 @@ async function sendFollowUps(): Promise<{ sent: number; errors: string[] }> {
   return { sent, errors: [] };
 }
 
+interface RepeatRow {
+  event_id: string;
+  user_id: string;
+  label: string;
+  subject_name: string | null;
+  timezone: string | null;
+  due_at: string;
+  repeat_token: string;
+}
+
+/** v3.64.0: remind the owner again about doses nobody has recorded. The SQL
+ *  claims each repeat before it is sent, so it goes out at most once. Each
+ *  repeat has its own tag: a phone may update a same-tag notification without
+ *  alerting. The service worker clears the older one for the same doses. */
+async function sendRepeats(now: Date): Promise<{ sent: number; error?: string }> {
+  const { data, error } = await supabase.rpc("pawfolio_claim_dose_repeats", { p_now: now.toISOString() });
+  if (error) return { sent: 0, error: error.message };
+  const byUser = new Map<string, RepeatRow[]>();
+  for (const r of (data ?? []) as RepeatRow[]) byUser.set(r.user_id, [...(byUser.get(r.user_id) ?? []), r]);
+  let sent = 0;
+  for (const [owner, rows] of byUser) {
+    const items: DoseItem[] = rows.map((r) => ({
+      id: r.event_id,
+      label: r.label?.trim() || "medication",
+      pet: r.subject_name?.trim() ?? "",
+      when: `Due ${formatLocalClock(new Date(r.due_at), isValidTimeZone(r.timezone) ? r.timezone : "UTC")}`,
+    }));
+    const late = rows.some((r) => now.getTime() - new Date(r.due_at).getTime() > 5 * 60000);
+    const one = items.length === 1 ? items[0] : null;
+    const text = one
+      ? { title: `💊 ${late ? "Not recorded yet" : "Due now"}: ${one.label}`, body: (one.pet ? `${one.pet} — ` : "") + one.when }
+      : { title: `💊 ${items.length} doses ${late ? "not recorded yet" : "due now"}`, body: combinedDoseText(items).body };
+    sent += await sendToOwner(owner, JSON.stringify({
+      ...text,
+      tag: `dose-again-${items[0].id}-${crypto.randomUUID()}`,
+      url: one ? `./index.html#dose=${one.id}` : "./index.html",
+      source: "dose",
+      doseEventId: one ? one.id : null,
+      doseEventIds: items.map((it) => it.id),
+      snooze: rows.map((r) => r.repeat_token),
+    }));
+  }
+  return { sent };
+}
+
+/** Tokens for the "Got it" button on the first reminder. None (so no button)
+ *  if they can't be read; the reminder itself must still go out. */
+async function snoozeTokens(reminders: ReminderRow[]): Promise<string[]> {
+  const ids = reminders.map((r) => r.dose_event_id).filter(Boolean) as string[];
+  if (!ids.length) return [];
+  const { data } = await supabase.from("pawfolio_dose_events").select("repeat_token").in("id", ids);
+  return ((data ?? []) as Array<{ repeat_token: string }>).map((r) => r.repeat_token);
+}
+
 /** What a phone shows for a dose. iOS ignores notification action buttons,
  *  so the tap target is the one-tap confirm screen. */
-function dosePayload(reminder: ReminderRow): string {
+function dosePayload(reminder: ReminderRow, snooze: string[]): string {
   const label = reminder.title?.trim() || "medication";
   const pet = reminder.pet_name?.trim() ?? "";
   return JSON.stringify({
@@ -358,11 +413,12 @@ function dosePayload(reminder: ReminderRow): string {
     source: reminder.source,
     sourceId: reminder.source_id,
     doseEventId: reminder.dose_event_id,
+    snooze,
   });
 }
 
 /** v3.44.0: one push for several dose reminders that are due together. */
-function combinedDosePayload(reminders: ReminderRow[]): string {
+function combinedDosePayload(reminders: ReminderRow[], snooze: string[]): string {
   const items: DoseItem[] = reminders.map((r) => ({
     id: r.dose_event_id ?? String(r.source_id),
     label: r.title?.trim() || "medication",
@@ -377,13 +433,14 @@ function combinedDosePayload(reminders: ReminderRow[]): string {
     url: "./index.html",
     source: "dose",
     doseEventIds: reminders.map((r) => r.dose_event_id).filter(Boolean),
+    snooze,
   });
 }
 
 async function deliverOne(reminder: ReminderRow): Promise<{ ok: boolean; error?: string }> {
   // Title and body are pre-rendered by the client in the user's local timezone;
   // the worker delivers them as-is and never re-formats dates server-side.
-  const payload = reminder.source === "dose" ? dosePayload(reminder) : JSON.stringify({
+  const payload = reminder.source === "dose" ? dosePayload(reminder, await snoozeTokens([reminder])) : JSON.stringify({
     title: reminder.title || "Pawfolio reminder",
     body: reminder.body || "",
     tag: `${reminder.source}-${reminder.source_id}`,
@@ -437,6 +494,7 @@ Deno.serve(async (_req) => {
   const sweep = await sweepDoses();
   const doses = await materializeDoseReminders(now);
   const followups = await sendFollowUps();
+  const repeats = await sendRepeats(now);
 
   const nowIso = now.toISOString();
   const { data: due, error } = await supabase
@@ -450,7 +508,7 @@ Deno.serve(async (_req) => {
     return new Response(JSON.stringify({ error: error.message }), { status: 500 });
   }
   if (!due || due.length === 0) {
-    return new Response(JSON.stringify({ delivered: 0, sweep, doses, followups }), { status: 200 });
+    return new Response(JSON.stringify({ delivered: 0, sweep, doses, followups, repeats }), { status: 200 });
   }
 
   let delivered = 0;
@@ -502,10 +560,10 @@ Deno.serve(async (_req) => {
     await stamp([reminder], await deliverOne(reminder));
   }
   for (const list of doseByUser.values()) {
-    await stamp(list, list.length === 1 ? await deliverOne(list[0]) : await deliverPayload(list[0].user_id, combinedDosePayload(list)));
+    await stamp(list, list.length === 1 ? await deliverOne(list[0]) : await deliverPayload(list[0].user_id, combinedDosePayload(list, await snoozeTokens(list))));
   }
 
-  return new Response(JSON.stringify({ delivered, failed, superseded, considered: due.length, sweep, doses, followups }), {
+  return new Response(JSON.stringify({ delivered, failed, superseded, considered: due.length, sweep, doses, followups, repeats }), {
     headers: { "content-type": "application/json" },
     status: 200,
   });

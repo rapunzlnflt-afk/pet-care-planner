@@ -1,0 +1,1 @@
+{ "imports": { "https://esm.sh/@supabase/supabase-js@2.45.4": "./fakes.ts", "https://esm.sh/web-push@3.6.7": "./fakes.ts" } }

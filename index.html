@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.63.3">
+                          <meta name="app-version" content="3.64.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -14673,6 +14673,33 @@ try {
     recordMissedSheet(e, m.name, m.petName, !!everyOf(m));
   };
 
+  // ---- "Got it, remind me later" (v3.64.0) ----
+  // Pauses the repeat reminders for 30 minutes. The dose stays not given.
+  // Offered only while a later reminder can still arrive: a dose is marked
+  // missed 90 minutes after it was due.
+  var SNOOZE_BTN = '<button type="button" class="pf-dose-secondary" data-snooze>Got it, remind me later</button>';
+  function canSnooze(ev){ return ev.status === 'pending' && Date.now() < new Date(ev.due_at).getTime() + 80 * 60000 && Date.now() > new Date(ev.due_at).getTime() - 60 * 60000; }
+  function wireSnooze(ov, ids){
+    var b = ov.querySelector('[data-snooze]'); if(!b) return;
+    b.onclick = function(){
+      b.disabled = true;
+      window.getSupabase().then(function(sb){ return sb.rpc('pawfolio_snooze_doses', { p_event_ids: ids() }); }).then(function(r){
+        if(r.error) throw r.error;
+        closeSheet();
+        // A dose given a moment ago may still show its own message; don't stack them.
+        document.querySelectorAll('.pf-next-toast, .pf-dose-toast').forEach(function(t){ t.remove(); });
+        var at = r.data && r.data.next_at;
+        if(!at){ toast('No more reminders for this dose.'); return; }
+        // Pops into the middle of a dimmed screen so the next time is easy to catch; a tap closes it.
+        var t = document.createElement('div');
+        t.className = 'pf-dose-toast pf-remind-toast'; t.setAttribute('role', 'status');
+        t.innerHTML = 'Next reminder <b>' + esc(when(new Date(at))) + '</b><span>If it isn\u2019t recorded by then</span>';
+        t.onclick = function(){ t.remove(); };
+        document.body.appendChild(t); setTimeout(function(){ t.remove(); }, 6000);
+      }).catch(function(){ b.disabled = false; toast('Could not pause reminders. Check your connection and try again.'); });
+    };
+  }
+
   // ---- "doses due" popup when the app opens (v3.36.0) ----
   // Doses due within 30 minutes or already due, not held back by the
   // double-dose limit (v3.39.0: was 15 minutes, now matches the phone
@@ -14733,15 +14760,17 @@ try {
         '</div>';
     }).join('');
     var ov = sheet('<h2 id="pf-dose-title">' + title + '</h2>' + rows +
-      '<button type="button" class="pf-dose-secondary" data-meds>Open Medications</button>' +
-      '<button type="button" class="pf-dose-link" data-close>Not now</button>');
+      (list.some(function(x){ return !x.missed && canSnooze(x.ev); }) ? SNOOZE_BTN : '') +
+      '<div class="pf-due-foot"><button type="button" class="pf-dose-link" data-meds>Open Medications</button>' +
+      '<button type="button" class="pf-dose-link" data-close>Not now</button></div>');
     ov.querySelector('.pf-dose-card').classList.add('pf-due-card');
     wireClose();
     ov.querySelector('[data-meds]').onclick = function(){
       closeSheet();
       if(typeof window.goToTab === 'function'){ try { window.goToTab('medications'); } catch(e){} }
     };
-    var left = list.length;
+    var left = list.length, logged = {};
+    wireSnooze(ov, function(){ return list.filter(function(x){ return !x.missed && !logged[x.ev.id]; }).map(function(x){ return x.ev.id; }); });
     function backToPopup(){
       var again = dueList();
       if(again.length) showDuePopup(again); else closeSheet();
@@ -14760,9 +14789,10 @@ try {
             ? (res.taken_at ? 'Already given ' + when(new Date(res.taken_at)) : res.status === 'missed' ? 'Not recorded in time' : 'Already recorded')
             : (taken ? '\u2713 Given ' + clock(new Date(res.taken_at)) : 'Skipped');
           btns.outerHTML = '<p class="pf-dose-status" style="margin-top:6px;">' + msg + '</p>';
-          left--;
+          left--; logged[x.ev.id] = 1;
+          if(!list.some(function(y){ return !y.missed && !logged[y.ev.id]; })){ var zb = ov.querySelector('[data-snooze]'); if(zb) zb.remove(); }
           if(!left){
-            var mb = ov.querySelector('[data-meds]');
+            var mb = ov.querySelector('.pf-due-foot');
             if(mb) mb.insertAdjacentHTML('beforebegin', '<p class="pf-dose-muted">Undo is on the Medications page for 5 minutes.</p>');
             var nb = ov.querySelector('[data-close]'); if(nb) nb.textContent = 'Done';
           }
@@ -14892,8 +14922,10 @@ try {
         '<button type="button" class="pf-dose-primary" data-given>Given at ' + clock(now) + '</button>' +
         '<button type="button" class="pf-dose-secondary" data-skip>Skip this dose</button>' +
         (due.getTime() <= now.getTime() ? '<button type="button" class="pf-dose-secondary" data-at>Given at a different time</button>' : '') +
+        (canSnooze(ev) ? SNOOZE_BTN : '') +
         '<button type="button" class="pf-dose-link" data-close>Not now</button>');
       wireClose();
+      wireSnooze(ov, function(){ return [ev.id]; });
       var atb = ov.querySelector('[data-at]');
       if(atb) atb.addEventListener('click', function(){
         var mm = meds().filter(function(x){ return String(x.__id) === String(sch.source_id); })[0];
@@ -14987,7 +15019,12 @@ try {
   .pf-dose-early { display: inline-block; margin-top: 6px; background: none; border: none; padding: 4px 0; font-family: 'Karla', sans-serif; font-size: 14px; font-weight: 700; color: #4338ca; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
   .pf-dose-undo { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #1f2937; color: #fff; border-radius: 8px; padding: 6px 6px 6px 12px; margin-bottom: 8px; font-family: 'Karla', sans-serif; font-size: 14px; font-weight: 700; }
   .pf-dose-undo button { flex: 0 0 auto; background: none; border: 1px solid rgba(255,255,255,0.5); color: #fff; border-radius: 6px; padding: 5px 14px; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
-  .pf-dose-toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: #1f2937; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 10003; max-width: calc(100% - 32px); text-align: center; }
+  .pf-dose-toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: #1f2937; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 10003; width: max-content; max-width: calc(100% - 32px); text-align: center; }
+  .pf-dose-toast.pf-remind-toast { top: 50%; bottom: auto; transform: translate(-50%, -50%); background: #5B5BD6; color: #fff; border: 3px solid #fff; border-radius: 20px; padding: 26px 18px; font-size: 20px; line-height: 1.3; font-weight: 700; box-shadow: 0 0 0 200vmax rgba(0,0,0,0.55); width: calc(100% - 48px); max-width: 380px; box-sizing: border-box; cursor: pointer; animation: pfRemindPunch 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+  @keyframes pfRemindPunch { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.4); } 60% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .pf-dose-toast.pf-remind-toast { animation: none; } }
+  .pf-remind-toast b { display: block; font-size: min(27px, 6.8vw); font-weight: 800; line-height: 1.2; white-space: nowrap; }
+  .pf-remind-toast span { display: block; font-size: 16px; font-weight: 600; margin-top: 6px; }
   #pf-dose-sheet { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 10002; display: flex; align-items: flex-end; justify-content: center; }
   #pf-dose-sheet .pf-dose-card { background: #fff; width: 100%; max-width: 420px; border-radius: 16px 16px 0 0; padding: 22px 20px calc(20px + env(safe-area-inset-bottom)); box-shadow: 0 -10px 40px rgba(0,0,0,0.25); }
   @media (min-width: 640px) { #pf-dose-sheet { align-items: center; } #pf-dose-sheet .pf-dose-card { border-radius: 16px; } }
@@ -15012,6 +15049,8 @@ try {
   #pf-dose-sheet .pf-dose-skip { color: #1f2937; border-color: #d1d5db; background: #fff; }
   #pf-dose-sheet .pf-due-row .pf-dose-status { font-size: 15px; }
   #pf-dose-sheet .pf-due-other { width: auto; margin-top: 8px; background: none; border: none; padding: 4px 0; font-size: 14px; font-weight: 700; color: #4338ca; text-decoration: underline; text-underline-offset: 3px; }
+  #pf-dose-sheet .pf-due-foot { display: flex; gap: 8px; margin-top: 4px; }
+  #pf-dose-sheet .pf-due-foot .pf-dose-link { flex: 1 1 0; min-height: 44px; color: #4b5563; }
   /* v3.56.0: dose history */
   #pf-dose-sheet .pf-hist-list { margin-top: 6px; }
   #pf-dose-sheet .pf-hist-day { font-size: 13px; font-weight: 700; color: #4b5563; text-transform: uppercase; letter-spacing: 0.04em; margin: 16px 0 4px; }

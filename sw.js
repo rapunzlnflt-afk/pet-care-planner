@@ -1,6 +1,6 @@
 // Only this app's own caches. Every CleartrackApps app shares cleartrackapps.com, so they all share one cache store.
 const isOwnCache = k => k.startsWith('pet-care-planner-') && !k.startsWith('pet-care-planner-demo');
-const CACHE_NAME = 'pet-care-planner-251';const ASSETS = [
+const CACHE_NAME = 'pet-care-planner-252';const ASSETS = [
   './',
   './index.html',
   './sitter.html',
@@ -45,11 +45,32 @@ self.addEventListener('activate', event => {
 });
 
 // ---- v3.6.0: notification click + periodic reminder check ----
+// v3.64.0: "Got it" on a dose reminder (Android and computers; iPhones show no
+// buttons). Pauses repeats for those doses without opening the app. If it can't
+// reach the server, the app opens instead, so the tap is never silently lost.
+const SNOOZE_URL = 'https://mpanuzarzcfgjbheepmj.supabase.co/rest/v1/rpc/pawfolio_snooze_doses_by_token';
+const SNOOZE_KEY = 'sb_publishable_gQ7s_Xuxnn9aYiJmaa6K_w_RYXbQRUk';
+function snoozeDoses(tokens) {
+  return fetch(SNOOZE_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: SNOOZE_KEY },
+    body: JSON.stringify({ p_tokens: tokens })
+  }).then(r => { if (!r.ok) throw new Error('snooze ' + r.status); });
+}
+
 self.addEventListener('notificationclick', event => {
   event.notification.close();
+  const tokens = event.notification.data && event.notification.data.snooze;
+  if (event.action === 'snooze' && tokens) {
+    event.waitUntil(snoozeDoses(tokens).catch(() => openTarget(event)));
+    return;
+  }
+  event.waitUntil(openTarget(event));
+});
+
+function openTarget(event) {
   const target = (event.notification.data && event.notification.data.url) || './index.html';
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+  return self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
       // Prefer a window already on the target page (the app or the sitter's
       // doses page); otherwise open the target rather than the wrong page.
       const page = u => { const p = new URL(u, self.registration.scope).pathname; return p.endsWith('/') ? p + 'index.html' : p; };
@@ -58,9 +79,8 @@ self.addEventListener('notificationclick', event => {
         if ('focus' in c && page(c.url) === want) { c.postMessage({ type: 'pawfolio-open', url: target }); return c.focus(); }
       }
       if (self.clients.openWindow) return self.clients.openWindow(target);
-    })
-  );
-});
+    });
+}
 
 // Best-effort background reminder check on installed PWAs that support Periodic Background Sync.
 self.addEventListener('periodicsync', event => {
@@ -77,7 +97,7 @@ self.addEventListener('periodicsync', event => {
 
 // ---- v3.8.0: Web Push (server-based phone reminders) ----
 // Payload shape sent by the send-pet-reminders Edge Function:
-//   { title, body, tag, url, source, sourceId }
+//   { title, body, tag, url, source, sourceId, doseEventId(s), snooze }
 self.addEventListener('push', event => {
   let payload = {};
   try {
@@ -99,14 +119,22 @@ self.addEventListener('push', event => {
       sourceId: payload.sourceId || null,
       doseEventId: payload.doseEventId || null,
       // v3.44.0: a combined "N doses due" push lists every dose it covers.
-      doseEventIds: Array.isArray(payload.doseEventIds) ? payload.doseEventIds : null
+      doseEventIds: Array.isArray(payload.doseEventIds) ? payload.doseEventIds : null,
+      snooze: Array.isArray(payload.snooze) && payload.snooze.length ? payload.snooze : null
     }
   };
+  if (options.data.snooze) options.actions = [{ action: 'snooze', title: 'Got it' }, { action: 'open', title: 'Open Pawfolio' }];
   // v3.43.0 — "✓ … given" replaces the "Dose due" reminder. iPhones don't replace by
   // tag, so close the old one first (best effort; some iOS versions ignore close()).
+  // v3.64.0 — a repeat reminder also clears the earlier ones for the same doses.
   const isFollowUp = /^\u2713/.test(title) && /^dose-/.test(options.tag);
-  const clearOld = isFollowUp && self.registration.getNotifications
-    ? self.registration.getNotifications({ tag: options.tag }).then(list => (list || []).forEach(n => { try { n.close(); } catch (_) {} })).catch(() => {})
+  const ids = options.data.doseEventIds || (options.data.doseEventId ? [options.data.doseEventId] : []);
+  const covered = n => {
+    const d = n.data || {}, old = d.doseEventIds || (d.doseEventId ? [d.doseEventId] : []);
+    return n.tag === options.tag || (old.length > 0 && old.every(id => ids.includes(id)));
+  };
+  const clearOld = (isFollowUp || /^dose-again-/.test(options.tag)) && self.registration.getNotifications
+    ? self.registration.getNotifications().then(list => (list || []).filter(covered).forEach(n => { try { n.close(); } catch (_) {} })).catch(() => {})
     : Promise.resolve();
   event.waitUntil(clearOld.then(() => self.registration.showNotification(title, options)));
 });
