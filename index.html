@@ -3906,18 +3906,18 @@ body.pf-ho-lock{overflow:hidden;}
   function expensePeriod(key, pet) {
     const t = new Date(), y = t.getFullYear(), pad = n => String(n).padStart(2,'0');
     const iso = d => d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate());
-    if(key === 'all') return { label: 'All time', has: () => true };
-    if(key === 'last') return { label: 'Spent in ' + (y-1), has: d => d.slice(0,4) === String(y-1) };
+    if(key === 'all') return { label: 'All time', slug: 'all-time', has: () => true };
+    if(key === 'last') return { label: 'Spent in ' + (y-1), slug: String(y-1), has: d => d.slice(0,4) === String(y-1) };
     const m = key === 'policy' && pet ? /^\d{4}-(\d{2})-(\d{2})$/.exec(pet.insRenewal || '') : null;
-    if(!m) return { label: 'Spent in ' + y, has: d => d.slice(0,4) === String(y) };
+    if(!m) return { label: 'Spent in ' + y, slug: String(y), has: d => d.slice(0,4) === String(y) };
     // The policy year starts on the latest renewal day that has arrived. Feb 29 falls back to Feb 28.
     const on = yr => new Date(yr, +m[1]-1, Math.min(+m[2], new Date(yr, +m[1], 0).getDate()));
     const sy = iso(on(y)) <= iso(t) ? y : y-1, next = on(sy+1);
     const start = iso(on(sy)), end = iso(next), last = iso(new Date(next.getFullYear(), next.getMonth(), next.getDate()-1));
-    return { label: 'Spent this policy year', has: d => d >= start && d < end,
+    return { label: 'Spent this policy year', slug: start + '-to-' + last, has: d => d >= start && d < end,
       note: fmtDate(start) + ' to ' + fmtDate(last) + '. Includes every expense for ' + pet.name + ', covered or not.' };
   }
-  let expenseSavedNote = '';
+  let expenseSavedNote = '', expenseView = { rows: [], slug: '' };   // what is on screen, for Export CSV
   function renderExpenses() {
     const all = getList('expenses').sort((a,b) => b.date.localeCompare(a.date));
     // Sync filter dropdown options with current pets
@@ -3943,6 +3943,8 @@ body.pf-ho-lock{overflow:hidden;}
     perEl.value = keep === 'policy' && !hasPolicy ? 'year' : keep;
     const per = expensePeriod(perEl.value, pet);
     const expenses = forPet.filter(e => per.has(e.date || ''));
+    const petSlug = pet ? String(pet.name || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'pet' : filterVal === '__none__' ? 'general' : '';
+    expenseView = { rows: expenses, slug: (petSlug ? petSlug + '-' : '') + per.slug };
     const sum = list => list.reduce((s,e) => s + (e.amount||0), 0);
     document.getElementById('expense-total-label').textContent = per.label;
     document.getElementById('expense-total').textContent = fmt(sum(expenses));
@@ -3975,10 +3977,11 @@ body.pf-ho-lock{overflow:hidden;}
 
   window.deleteExpense = id => { deleteItem('expenses', id); refreshAll(); };
 
-  // Export the full expense log as a local CSV download (no upload — privacy preserved).
+  // Export the expenses on screen (chosen pet and period) as a local CSV download (no upload — privacy preserved).
   window.exportExpensesCSV = function(){
-    const rows = getList('expenses').slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
-    if(!rows.length){ if(typeof window.toast === 'function') window.toast('No expenses to export yet.'); return; }
+    renderExpenses();   // in case the day changed while the app was open
+    const rows = expenseView.rows.slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
+    if(!rows.length){ if(typeof window.toast === 'function') window.toast(getList('expenses').length ? 'No expenses to export in this view.' : 'No expenses to export yet.'); return; }
     const q = v => {
       const s = String(v == null ? '' : v);
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -3999,7 +4002,7 @@ body.pf-ho-lock{overflow:hidden;}
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'pawfolio-expenses-' + today() + '.csv';
+    a.download = 'pawfolio-expenses-' + expenseView.slug + '.csv';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function(){ try { URL.revokeObjectURL(url); } catch(e){} }, 4000);
     if(typeof window.toast === 'function') window.toast('Exported ' + rows.length + ' expense' + (rows.length!==1?'s':'') + ' to CSV');
