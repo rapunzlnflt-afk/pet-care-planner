@@ -14690,10 +14690,11 @@ try {
         document.querySelectorAll('.pf-next-toast, .pf-dose-toast').forEach(function(t){ t.remove(); });
         var at = r.data && r.data.next_at;
         if(!at){ toast('No more reminders for this dose.'); return; }
-        // Larger and in Pawfolio purple, so the next time is easy to catch.
+        // Pops into the middle of a dimmed screen so the next time is easy to catch; a tap closes it.
         var t = document.createElement('div');
         t.className = 'pf-dose-toast pf-remind-toast'; t.setAttribute('role', 'status');
-        t.innerHTML = 'Next reminder ' + esc(when(new Date(at))) + '<span>If it isn\u2019t recorded by then</span>';
+        t.innerHTML = 'Next reminder <b>' + esc(when(new Date(at))) + '</b><span>If it isn\u2019t recorded by then</span>';
+        t.onclick = function(){ t.remove(); };
         document.body.appendChild(t); setTimeout(function(){ t.remove(); }, 6000);
       }).catch(function(){ b.disabled = false; toast('Could not pause reminders. Check your connection and try again.'); });
     };
@@ -15019,8 +15020,11 @@ try {
   .pf-dose-undo { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #1f2937; color: #fff; border-radius: 8px; padding: 6px 6px 6px 12px; margin-bottom: 8px; font-family: 'Karla', sans-serif; font-size: 14px; font-weight: 700; }
   .pf-dose-undo button { flex: 0 0 auto; background: none; border: 1px solid rgba(255,255,255,0.5); color: #fff; border-radius: 6px; padding: 5px 14px; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
   .pf-dose-toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: #1f2937; color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; z-index: 10003; width: max-content; max-width: calc(100% - 32px); text-align: center; }
-  .pf-dose-toast.pf-remind-toast { background: #FFC93C; color: #1f2937; border: 3px solid #1f2937; border-radius: 16px; padding: 16px 20px; font-size: 18px; line-height: 1.35; font-weight: 700; box-shadow: 0 8px 28px rgba(31,41,55,0.4); width: calc(100% - 32px); max-width: 420px; box-sizing: border-box; }
-  .pf-remind-toast span { display: block; font-size: 15px; font-weight: 600; margin-top: 3px; }
+  .pf-dose-toast.pf-remind-toast { top: 50%; bottom: auto; transform: translate(-50%, -50%); background: #5B5BD6; color: #fff; border: 3px solid #fff; border-radius: 20px; padding: 26px 18px; font-size: 20px; line-height: 1.3; font-weight: 700; box-shadow: 0 0 0 200vmax rgba(0,0,0,0.55); width: calc(100% - 48px); max-width: 380px; box-sizing: border-box; cursor: pointer; animation: pfRemindPunch 0.45s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+  @keyframes pfRemindPunch { 0% { opacity: 0; transform: translate(-50%, -50%) scale(0.4); } 60% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+  @media (prefers-reduced-motion: reduce) { .pf-dose-toast.pf-remind-toast { animation: none; } }
+  .pf-remind-toast b { display: block; font-size: min(27px, 6.8vw); font-weight: 800; line-height: 1.2; white-space: nowrap; }
+  .pf-remind-toast span { display: block; font-size: 16px; font-weight: 600; margin-top: 6px; }
   #pf-dose-sheet { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 10002; display: flex; align-items: flex-end; justify-content: center; }
   #pf-dose-sheet .pf-dose-card { background: #fff; width: 100%; max-width: 420px; border-radius: 16px 16px 0 0; padding: 22px 20px calc(20px + env(safe-area-inset-bottom)); box-shadow: 0 -10px 40px rgba(0,0,0,0.25); }
   @media (min-width: 640px) { #pf-dose-sheet { align-items: center; } #pf-dose-sheet .pf-dose-card { border-radius: 16px; } }
