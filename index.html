@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.64.0">
+                          <meta name="app-version" content="3.65.0">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -715,6 +715,10 @@
   max-width: 100%;
 }
 
+/* "Spent in 2027" is the longest label: let it use the card's side padding */
+#stat-spent-label { max-width: none; overflow: visible; }
+@media (max-width: 360px) { #stat-spent-label { font-size: 12px !important; letter-spacing: -0.3px !important; } }
+
 .stat-value {
   font-size: clamp(15px, 4.5vw, 26px);
   font-weight: 700;
@@ -1203,7 +1207,7 @@ body.pf-ho-lock{overflow:hidden;}
   </div>
   <div class="card stat-card">
     <span class="stat-icon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><path d="M320 96H192L144.6 24.9C137.5 14.2 145.1 0 157.9 0H354.1c12.8 0 20.4 14.2 13.3 24.9L320 96zM192 128H320c3.8 2.5 8.1 5.3 13 8.4C389.7 172.7 512 250.9 512 416c0 53-43 96-96 96H96c-53 0-96-43-96-96C0 250.9 122.3 172.7 179 136.4l0 0 0 0c4.8-3.1 9.2-5.9 13-8.4zm84 88c0-11-9-20-20-20s-20 9-20 20v14c-7.6 1.7-15.2 4.4-22.2 8.5c-13.9 8.3-25.9 22.8-25.8 43.9c.1 20.3 12 33.1 24.7 40.7c11 6.6 24.7 10.8 35.6 14l1.7 .5c12.6 3.8 21.8 6.8 28 10.7c5.1 3.2 5.8 5.4 5.9 8.2c.1 5-1.8 8-5.9 10.5c-5 3.1-12.9 5-21.4 4.7c-11.1-.4-21.5-3.9-35.1-8.5c-2.3-.8-4.7-1.6-7.2-2.4c-10.5-3.5-21.8 2.2-25.3 12.6s2.2 21.8 12.6 25.3c1.9 .6 4 1.3 6.1 2.1l0 0 0 0c8.3 2.9 17.9 6.2 28.2 8.4V424c0 11 9 20 20 20s20-9 20-20V410.2c8-1.7 16-4.5 23.2-9c14.3-8.9 25.1-24.1 24.8-45c-.3-20.3-11.7-33.4-24.6-41.6c-11.5-7.2-25.9-11.6-37.1-15l0 0-.7-.2c-12.8-3.9-21.9-6.7-28.3-10.5c-5.2-3.1-5.3-4.9-5.3-6.7c0-3.7 1.4-6.5 6.2-9.3c5.4-3.2 13.6-5.1 21.5-5c9.6 .1 20.2 2.2 31.2 5.2c10.7 2.8 21.6-3.5 24.5-14.2s-3.5-21.6-14.2-24.5c-6.5-1.7-13.7-3.4-21.1-4.7V216z"/></svg></span>
-    <p class="font-body stat-label">Total Spent</p>
+    <p class="font-body stat-label" id="stat-spent-label">Total Spent</p>
     <p class="font-heading stat-value" id="stat-spent">$0</p>
   </div>
 </div>
@@ -1857,13 +1861,18 @@ body.pf-ho-lock{overflow:hidden;}
       <h2 class="font-heading text-2xl font-bold mb-1" style="color:white;">Expense Tracker</h2>
       <p class="font-body text-sm" style="color:rgba(255,255,255,0.8);">Track all pet-related costs in one place</p>
       <div style="display:flex;gap:24px;margin-top:12px;flex-wrap:wrap;">
-       <div style="text-align:center;"><p class="font-body text-xs uppercase mb-1" style="color:rgba(255,255,255,0.7);">Total Spent</p><p class="font-heading text-2xl font-bold" style="color:white;" id="expense-total">$0.00</p></div>
+       <div style="text-align:center;"><p class="font-body text-xs uppercase mb-1" style="color:rgba(255,255,255,0.7);" id="expense-total-label">Total Spent</p><p class="font-heading text-2xl font-bold" style="color:white;" id="expense-total">$0.00</p></div>
        <div style="text-align:center;"><p class="font-body text-xs uppercase mb-1" style="color:rgba(255,255,255,0.7);">This Month</p><p class="font-heading text-2xl font-bold" style="color:white;" id="expense-month">$0.00</p></div>
       </div>
      </div>
      <div class="card p-4 mb-3" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-      <label class="font-body text-sm text-secondary" style="font-weight:600;">Filter by pet:</label>
-      <select id="expense-filter-pet" style="flex:1;min-width:160px;max-width:280px;"><option value="">All pets</option></select>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;width:100%;max-width:560px;">
+       <div style="min-width:0;"><label for="expense-filter-pet" class="block font-body text-sm text-secondary mb-1" style="font-weight:600;">Pet</label>
+       <select id="expense-filter-pet" style="width:100%;"><option value="">All pets</option></select></div>
+       <div style="min-width:0;"><label for="expense-period" class="block font-body text-sm text-secondary mb-1" style="font-weight:600;">Period</label>
+       <select id="expense-period" style="width:100%;"><option value="year">This year</option></select></div>
+      </div>
+      <p id="expense-period-note" class="font-body text-xs text-secondary" role="status" style="width:100%;margin:0;" hidden></p>
       <span id="expense-filter-count" class="font-body text-xs text-secondary" style="margin-left:auto;"></span>
       <button type="button" id="expense-export-csv" onclick="exportExpensesCSV()" class="btn-primary px-3 py-2" style="font-size:14px;">Export CSV</button>
      </div>
@@ -3883,10 +3892,32 @@ body.pf-ho-lock{overflow:hidden;}
       date: document.getElementById('expense-date').value,
       desc: document.getElementById('expense-desc').value,
     });
+    // If the view hides what was just added, say how to see it.
+    const savedDate = document.getElementById('expense-date').value, viewPet = document.getElementById('expense-filter-pet').value;
+    const inPeriod = expensePeriod(document.getElementById('expense-period').value, getList('pets').find(p => String(p.__id) === viewPet)).has(savedDate);
+    const inPet = viewPet === '' || (viewPet === '__none__' ? !petId : String(petId) === viewPet);
+    expenseSavedNote = inPeriod && inPet ? '' : 'Saved, but not shown here. Choose ' + [inPet ? '' : 'All pets', inPeriod ? '' : 'All time'].filter(Boolean).join(' and ') + ' to see it.';
     e.target.reset();
     refreshAll();
   });
 
+  // ---- Expense periods (v3.65.0) ----
+  // Only the view changes with the period; every record stays saved.
+  function expensePeriod(key, pet) {
+    const t = new Date(), y = t.getFullYear(), pad = n => String(n).padStart(2,'0');
+    const iso = d => d.getFullYear() + '-' + pad(d.getMonth()+1) + '-' + pad(d.getDate());
+    if(key === 'all') return { label: 'All time', slug: 'all-time', has: () => true };
+    if(key === 'last') return { label: 'Spent in ' + (y-1), slug: String(y-1), has: d => d.slice(0,4) === String(y-1) };
+    const m = key === 'policy' && pet ? /^\d{4}-(\d{2})-(\d{2})$/.exec(pet.insRenewal || '') : null;
+    if(!m) return { label: 'Spent in ' + y, slug: String(y), has: d => d.slice(0,4) === String(y) };
+    // The policy year starts on the latest renewal day that has arrived. Feb 29 falls back to Feb 28.
+    const on = yr => new Date(yr, +m[1]-1, Math.min(+m[2], new Date(yr, +m[1], 0).getDate()));
+    const sy = iso(on(y)) <= iso(t) ? y : y-1, next = on(sy+1);
+    const start = iso(on(sy)), end = iso(next), last = iso(new Date(next.getFullYear(), next.getMonth(), next.getDate()-1));
+    return { label: 'Spent this policy year', slug: start + '-to-' + last, has: d => d >= start && d < end,
+      note: fmtDate(start) + ' to ' + fmtDate(last) + '. Includes every expense for ' + pet.name + ', covered or not.' };
+  }
+  let expenseSavedNote = '', expenseView = { rows: [], slug: '' };   // what is on screen, for Export CSV
   function renderExpenses() {
     const all = getList('expenses').sort((a,b) => b.date.localeCompare(a.date));
     // Sync filter dropdown options with current pets
@@ -3901,19 +3932,33 @@ body.pf-ho-lock{overflow:hidden;}
       }
     }
     const filterVal = filterEl ? filterEl.value : '';
-    const expenses = filterVal === '' ? all
+    const forPet = filterVal === '' ? all
       : filterVal === '__none__' ? all.filter(e => !e.petId)
       : all.filter(e => String(e.petId) === filterVal);
-    const total = expenses.reduce((s,e) => s + (e.amount||0), 0);
-    const thisMonth = expenses.filter(e => e.date && e.date.slice(0,7) === today().slice(0,7)).reduce((s,e) => s + (e.amount||0), 0);
-    document.getElementById('expense-total').textContent = fmt(total);
-    document.getElementById('expense-month').textContent = fmt(thisMonth);
-    // Top stats card always shows grand total across all pets so the Overview number stays consistent
-    document.getElementById('stat-spent').textContent = fmt(all.reduce((s,e) => s + (e.amount||0), 0));
+    // Policy year needs one pet with a renewal date, since each pet's can differ
+    const pet = getList('pets').find(p => String(p.__id) === filterVal);
+    const perEl = document.getElementById('expense-period');
+    const keep = perEl.value || 'year', hasPolicy = !!(pet && /^\d{4}-\d{2}-\d{2}$/.test(pet.insRenewal || ''));
+    perEl.innerHTML = `<option value="year">This year</option><option value="last">Last year</option>` + (hasPolicy ? '<option value="policy">Policy year</option>' : '') + '<option value="all">All time</option>';
+    perEl.value = keep === 'policy' && !hasPolicy ? 'year' : keep;
+    const per = expensePeriod(perEl.value, pet);
+    const expenses = forPet.filter(e => per.has(e.date || ''));
+    const petSlug = pet ? String(pet.name || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'pet' : filterVal === '__none__' ? 'general' : '';
+    expenseView = { rows: expenses, slug: (petSlug ? petSlug + '-' : '') + per.slug };
+    const sum = list => list.reduce((s,e) => s + (e.amount||0), 0);
+    document.getElementById('expense-total-label').textContent = per.label;
+    document.getElementById('expense-total').textContent = fmt(sum(expenses));
+    document.getElementById('expense-month').textContent = fmt(sum(forPet.filter(e => e.date && e.date.slice(0,7) === today().slice(0,7))));
+    const noteEl = document.getElementById('expense-period-note');
+    noteEl.textContent = expenseSavedNote || per.note || ''; noteEl.hidden = !noteEl.textContent;
+    // Overview card: this calendar year across all pets, whatever is picked here
+    const thisYear = expensePeriod('year');
+    document.getElementById('stat-spent-label').textContent = thisYear.label;
+    document.getElementById('stat-spent').textContent = fmt(sum(all.filter(e => thisYear.has(e.date || ''))));
     const countEl = document.getElementById('expense-filter-count');
-    if(countEl) countEl.textContent = filterVal ? `${expenses.length} of ${all.length} shown` : `${all.length} total`;
+    if(countEl) countEl.textContent = expenses.length < all.length ? `${expenses.length} of ${all.length} shown` : `${all.length} total`;
     const el = document.getElementById('expenses-list');
-    if(!expenses.length) { el.innerHTML = `<p class="font-body text-sm text-secondary italic">${filterVal ? 'No expenses match this filter.' : 'No expenses logged yet.'}</p>`; return; }
+    if(!expenses.length) { el.innerHTML = `<p class="font-body text-sm text-secondary italic">${!all.length ? 'No expenses logged yet.' : forPet.length ? 'No expenses in this period. Choose All time to see earlier ones.' : 'No expenses match this filter.'}</p>`; return; }
     el.innerHTML = expenses.map(e => `
       <div class="card p-4" style="display:flex;justify-content:space-between;align-items:center;">
         <div>
@@ -3928,14 +3973,15 @@ body.pf-ho-lock{overflow:hidden;}
   }
 
   // Re-render expenses when filter changes (without full refreshAll)
-  document.getElementById('expense-filter-pet').addEventListener('change', () => renderExpenses());
+  ['expense-filter-pet','expense-period'].forEach(id => document.getElementById(id).addEventListener('change', () => { expenseSavedNote = ''; renderExpenses(); }));
 
   window.deleteExpense = id => { deleteItem('expenses', id); refreshAll(); };
 
-  // Export the full expense log as a local CSV download (no upload — privacy preserved).
+  // Export the expenses on screen (chosen pet and period) as a local CSV download (no upload — privacy preserved).
   window.exportExpensesCSV = function(){
-    const rows = getList('expenses').slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
-    if(!rows.length){ if(typeof window.toast === 'function') window.toast('No expenses to export yet.'); return; }
+    renderExpenses();   // in case the day changed while the app was open
+    const rows = expenseView.rows.slice().sort((a,b) => String(a.date).localeCompare(String(b.date)));
+    if(!rows.length){ if(typeof window.toast === 'function') window.toast(getList('expenses').length ? 'No expenses to export in this view.' : 'No expenses to export yet.'); return; }
     const q = v => {
       const s = String(v == null ? '' : v);
       return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -3956,7 +4002,7 @@ body.pf-ho-lock{overflow:hidden;}
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'pawfolio-expenses-' + today() + '.csv';
+    a.download = 'pawfolio-expenses-' + expenseView.slug + '.csv';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
     setTimeout(function(){ try { URL.revokeObjectURL(url); } catch(e){} }, 4000);
     if(typeof window.toast === 'function') window.toast('Exported ' + rows.length + ' expense' + (rows.length!==1?'s':'') + ' to CSV');
