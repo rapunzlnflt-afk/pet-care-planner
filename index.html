@@ -13901,6 +13901,21 @@ try {
         });
     }
 
+    // Look for a key from Lemon Squeezy on our own server. Copied devices keep
+    // their id, so this device is looked up first and only takes a new slot if it
+    // isn't there. True means "settled": carried on, or our server couldn't say.
+    function moved(key, instanceId){
+      return lsPost('validate', { license_key:key, instance_id:instanceId }, 'ct').then(function(v){
+        if (!v || v.license_key === undefined) return true;
+        if (!v.license_key || v.license_key.status !== 'active' || !ours(v.meta)) return false;
+        if (v.valid) { record(key, instanceId, v); applyGate(); return true; }
+        return lsPost('activate', { license_key:key, instance_name:deviceName() }, 'ct').then(function(c){
+          if (c && c.activated) { record(key, (c.instance || {}).id || null, c); applyGate(); }
+          return true; // paid for, but no free slot: leave this device as it was
+        });
+      });
+    }
+
     // Re-ask the store about a saved key. Runs at start-up when the last check
     // is older than RECHECK_HOURS, so a cancelled subscription locks within a
     // day and a renewed one unlocks on its own. Offline, nothing changes.
@@ -13908,12 +13923,16 @@ try {
       var l = readLic();
       if (!l.key || !l.instanceId || l.grandfathered) return Promise.resolve();
       var src = l.src || 'ls'; // keys saved before the key server existed are Lemon Squeezy keys
-      if (src === 'ls' && Date.now() >= LS_SUNSET) return Promise.resolve();
+      // After the cutoff an older key is only looked up again, on our own server,
+      // if it is paused: that is how a moved subscription comes back.
+      var lsGone = src === 'ls' && Date.now() >= LS_SUNSET;
+      if (lsGone && l.status === 'active') return Promise.resolve();
       var age = l.lastCheck ? (Date.now() - Date.parse(l.lastCheck)) / 3600000 : Infinity;
       var pastExpiry = l.expiresAt && Date.now() > Date.parse(l.expiresAt)
                        && (!l.lastCheck || Date.parse(l.lastCheck) < Date.parse(l.expiresAt));
       if (!force && !pastExpiry && age < RECHECK_HOURS) return Promise.resolve();
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve();
+      if (lsGone) return moved(l.key, l.instanceId).catch(function(){});
       return lsPost('validate', { license_key:l.key, instance_id:l.instanceId }, src)
         .then(function(d){
           if (!d || (d.valid === undefined && !d.license_key)) return; // unusable reply: leave as is
@@ -13934,13 +13953,7 @@ try {
           if (src !== 'ls' || d.license_key.status === 'active') return lapse();
           // A subscription moved to Stripe ends at Lemon Squeezy but carries on,
           // with the same key, on our server. Look there before locking.
-          return lsPost('activate', { license_key:l.key, instance_name:deviceName() }, 'ct').then(function(c){
-            if (c && c.activated) {
-              if (ours(c.meta)) { record(l.key, (c.instance || {}).id || null, c); applyGate(); return; }
-              lsPost('deactivate', { license_key:l.key, instance_id:(c.instance || {}).id || '' }, 'ct').catch(function(){});
-            } else if (!c || c.license_key === undefined) return; // our server couldn't answer: leave as is
-            lapse();
-          });
+          return moved(l.key, l.instanceId).then(function(settled){ if (!settled) lapse(); });
         })
         .catch(function(){ /* offline or blocked: keep the current state */ });
     }
