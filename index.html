@@ -24,7 +24,7 @@
   <link rel="canonical" href="https://cleartrackapps.com/pet-care-planner/">
   <link rel="manifest" href="./manifest.json">
   <meta name="theme-color" content="#5B5BD6">
-                          <meta name="app-version" content="3.65.0">
+                          <meta name="app-version" content="3.65.1">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Pawfolio">
@@ -13410,7 +13410,7 @@ try {
 
     var LS_KEY    = 'pawfolioLicense';
     var GRACE_DAYS = 30;               // keeps working offline for 30 days
-    var BUY_URL   = 'https://cleartrackapps.lemonsqueezy.com/checkout/buy/7c9c2303-cea0-4a31-9526-138981e4d0df';
+    var BUY_URL   = 'https://cleartrackapps.com/go/pawfolio/'; // the storefront sends this on to the current checkout
     // Lemon Squeezy identifiers for Pawfolio Complete. A key from any other
     // store or product is refused, so a key bought for something else
     // cannot unlock Pawfolio.
@@ -13757,7 +13757,7 @@ try {
         +   '<a href="' + BUY_URL + '" target="_blank" rel="noopener" class="pf-lock-btn" '
         +     'style="display:inline-block;text-decoration:none;">Get Pawfolio Complete</a>'
         +   '<p style="margin:16px 0 0;font-size:13px;font-weight:700;">Already bought? Enter your license key</p>'
-        +   '<p style="margin:2px 0 0;font-size:13px;color:#64748b;">It\u2019s in your receipt email from Lemon Squeezy.</p>'
+        +   '<p style="margin:2px 0 0;font-size:13px;color:#64748b;">It\u2019s in your purchase email from CleartrackApps.</p>'
         +   '<input class="pf-key" id="pf-key-input" placeholder="Paste your license key" '
         +     'autocomplete="off" autocapitalize="off" spellcheck="false" value="' + (prefill || '').replace(/[^A-Za-z0-9-]/g, '') + '">'
         +   '<button type="button" class="pf-lock-btn" id="pf-key-go">Activate</button>'
@@ -13869,7 +13869,7 @@ try {
       if (/activation limit/i.test(err))
         return 'This key is already in use on 3 devices. Email cleartrackapps@gmail.com and we\u2019ll free one up.';
       if (/not found|invalid/i.test(err))
-        return 'That key was not recognised. Copy it again from your receipt email.';
+        return 'That key was not recognised. Copy it again from your purchase email.';
       return err || 'That key was not recognised.';
     }
 
@@ -13881,7 +13881,7 @@ try {
       if (l.key === key && l.instanceId) {
         return revalidate(true).then(function(){
           return isPaid() ? { ok:true }
-            : { ok:false, message:'This subscription isn\u2019t active. Renew it from the link in your receipt email, or email cleartrackapps@gmail.com, then tap Activate again.' };
+            : { ok:false, message:'This subscription isn\u2019t active. Renew it from the link in your purchase email, or email cleartrackapps@gmail.com, then tap Activate again.' };
         });
       }
       return lsPost('activate', { license_key:key, instance_name:deviceName() })
@@ -13894,7 +13894,7 @@ try {
           }
           record(key, (d.instance || {}).id || null, d);
           return isPaid() ? { ok:true }
-            : { ok:false, message:'This subscription isn\u2019t active. Renew it from the link in your receipt email, or email cleartrackapps@gmail.com.' };
+            : { ok:false, message:'This subscription isn\u2019t active. Renew it from the link in your purchase email, or email cleartrackapps@gmail.com.' };
         })
         .catch(function(){
           return { ok:false, message:'Couldn\u2019t reach the license server. Check your connection and try again.' };
@@ -13922,15 +13922,25 @@ try {
           if (!d.license_key) return;
           // A saved key that turns out to belong to another product is not
           // a Pawfolio Complete subscription: lock rather than trust it.
-          if (d.valid && d.license_key && ours(d.meta)) { record(l.key, l.instanceId, d); }
-          else {
+          if (d.valid && d.license_key && ours(d.meta)) { record(l.key, l.instanceId, d); applyGate(); return; }
+          function lapse(){
             var cur = readLic();
             cur.status = 'lapsed';
             cur.storeStatus = (d.license_key && d.license_key.status) || 'invalid';
             cur.lastCheck = new Date().toISOString();
             writeLic(cur);
+            applyGate();
           }
-          applyGate();
+          if (src !== 'ls' || d.license_key.status === 'active') return lapse();
+          // A subscription moved to Stripe ends at Lemon Squeezy but carries on,
+          // with the same key, on our server. Look there before locking.
+          return lsPost('activate', { license_key:l.key, instance_name:deviceName() }, 'ct').then(function(c){
+            if (c && c.activated) {
+              if (ours(c.meta)) { record(l.key, (c.instance || {}).id || null, c); applyGate(); return; }
+              lsPost('deactivate', { license_key:l.key, instance_id:(c.instance || {}).id || '' }, 'ct').catch(function(){});
+            } else if (!c || c.license_key === undefined) return; // our server couldn't answer: leave as is
+            lapse();
+          });
         })
         .catch(function(){ /* offline or blocked: keep the current state */ });
     }
